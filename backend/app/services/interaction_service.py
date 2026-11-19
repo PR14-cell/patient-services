@@ -39,8 +39,8 @@ async def process_patient_interaction(
     Transactionally processes a patient interaction, computing sequential attempt counts,
     enforcing organization-wide patient daily production deduplication, and updating follow-up queues.
     """
-    # 1. Fetch Patient & Practice
-    patient_query = select(Patient).where(Patient.id == interaction_in.patient_id)
+    # 1. Fetch Patient & Practice (with row lock for concurrency serialization)
+    patient_query = select(Patient).where(Patient.id == interaction_in.patient_id).with_for_update()
     patient = (await db.execute(patient_query)).scalar_one_or_none()
     if not patient:
         raise ValueError(f"Patient with ID {interaction_in.patient_id} not found.")
@@ -78,6 +78,18 @@ async def process_patient_interaction(
         existing_seq = (await db.execute(active_task_query)).scalar_one_or_none()
         if existing_seq:
             sequence_id = existing_seq
+        else:
+            # Check if previous interaction was unresolved (e.g. Voicemail, Call Back)
+            last_int_query = (
+                select(PatientInteraction)
+                .where(PatientInteraction.patient_id == patient.id)
+                .order_by(PatientInteraction.interaction_timestamp.desc(), PatientInteraction.created_at.desc())
+                .limit(1)
+            )
+            last_interaction = (await db.execute(last_int_query)).scalar_one_or_none()
+            resolving_outcomes = {"appointment booked", "confirmed", "cancellation"}
+            if last_interaction and last_interaction.call_outcome.strip().lower() not in resolving_outcomes:
+                sequence_id = last_interaction.sequence_id
 
     # 3. Calculate Sequential Attempt Number (Backend Enforced)
     if interaction_in.call_direction == "Incoming":
@@ -144,30 +156,29 @@ async def process_patient_interaction(
     db.add(interaction)
     await db.flush()
 
-    # 6. Insert into ProductionLedger if credited
+    # 6. Insert into ProductionLedger if credited (nested transaction savepoint)
     if is_credited:
         try:
-            ledger_entry = ProductionLedger(
-                organization_id=organization_id,
-                patient_id=patient.id,
-                work_date=work_date,
-                interaction_id=interaction.id,
-                credited_employee_id=current_user.id,
-                practice_id=practice_id,
-                credit_value=Decimal("1.00"),
-                credit_status="Credited",
-                created_at=now_utc,
-            )
-            db.add(ledger_entry)
-            await db.flush()
+            async with db.begin_nested():
+                ledger_entry = ProductionLedger(
+                    organization_id=organization_id,
+                    patient_id=patient.id,
+                    work_date=work_date,
+                    interaction_id=interaction.id,
+                    credited_employee_id=current_user.id,
+                    practice_id=practice_id,
+                    credit_value=Decimal("1.00"),
+                    credit_status="Credited",
+                    created_at=now_utc,
+                )
+                db.add(ledger_entry)
+                await db.flush()
         except IntegrityError:
             # Concurrency race condition caught by database unique constraint
-            await db.rollback()
-            # Mark interaction as uncredited and re-fetch existing ledger
+            # Nested savepoint was rolled back automatically without aborting main transaction
             interaction.is_production_credited = False
             interaction.credit_value = Decimal("0.00")
             interaction.credit_reason = "Same-day duplicate patient interaction (caught by concurrency constraint)"
-            db.add(interaction)
             await db.flush()
 
     # 7. Complete Originating Follow-up if applicable
