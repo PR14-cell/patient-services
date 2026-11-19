@@ -1,0 +1,106 @@
+from contextlib import asynccontextmanager
+import logging
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.deps import validate_csrf
+from app.api.v1.router import api_router
+from app.core.config import settings
+from app.core.logging import setup_logging
+from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
+from app.db.base import Base
+from app.db.init_db import seed_roles_and_permissions
+from app.db.session import AsyncSessionLocal, async_engine
+
+# Initialize PHI-redacting structured logging
+setup_logging(debug=settings.DEBUG)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Initializing Patient Services Operations Hub (%s)...", settings.APP_ENV)
+    try:
+        # Create tables and seed permissions on startup
+        async with async_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+        async with AsyncSessionLocal() as session:
+            await seed_roles_and_permissions(session)
+        logger.info("Database schemas and roles successfully initialized.")
+    except Exception as exc:
+        logger.warning("Startup database check notice: %s", str(exc))
+
+    yield
+    logger.info("Shutting down Patient Services Operations Hub...")
+    await async_engine.dispose()
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version=settings.APP_VERSION,
+    openapi_url=f"{settings.API_V1_STR}/openapi.json",
+    docs_url=f"{settings.API_V1_STR}/docs",
+    redoc_url=f"{settings.API_V1_STR}/redoc",
+    lifespan=lifespan,
+)
+
+# 1. Correlation & Security Headers Middleware
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(RequestIDMiddleware)
+
+# 2. CORS Middleware with Private Network Support
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS if isinstance(settings.CORS_ORIGINS, list) else [settings.CORS_ORIGINS],
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# 3. Global CSRF Verification Hook for Mutating HTTP Requests
+@app.middleware("http")
+async def csrf_middleware(request: Request, call_next):
+    # Exempt public entrypoints
+    exempt_paths = {
+        "/api/v1/auth/login",
+        "/api/v1/installation/setup",
+        "/api/v1/health",
+        "/api/v1/health/live",
+        "/api/v1/health/ready",
+        "/api/v1/openapi.json",
+        "/api/v1/docs",
+        "/api/v1/redoc",
+    }
+    if request.url.path not in exempt_paths:
+        try:
+            validate_csrf(request)
+        except Exception as exc:
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": str(exc.detail) if hasattr(exc, "detail") else "CSRF validation failed."},
+            )
+
+    response = await call_next(request)
+    return response
+
+
+# 4. Global Exception Sanitization
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    req_id = getattr(request.state, "request_id", "system")
+    logger.error("Unhandled error [req_id=%s]: %s", req_id, str(exc), exc_info=True)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "detail": "An internal server error occurred. Please contact system support.",
+            "request_id": req_id,
+        },
+    )
+
+
+# 5. Include API V1 Router
+app.include_router(api_router, prefix=settings.API_V1_STR)

@@ -1,0 +1,152 @@
+from datetime import datetime, timezone
+from typing import List, Optional
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.api.deps import get_client_ip, get_current_active_user
+from app.db.session import get_db
+from app.models.follow_up import FollowUpTask
+from app.models.patient import Patient
+from app.models.user import User
+from app.permissions.rbac import require_permission
+from app.schemas.follow_up import FollowUpQueueResponse, FollowUpTaskCreate, FollowUpTaskRead
+from app.services.audit_service import record_audit_event
+from app.services.interaction_service import get_current_work_date
+
+router = APIRouter(prefix="/follow-ups", tags=["Follow-up & Callback Queue"])
+
+
+def _to_task_read(t: FollowUpTask) -> FollowUpTaskRead:
+    p = t.patient
+    masked = f"***-**-{p.account_number_last4}" if p and p.account_number_last4 else None
+    assigned_name = t.assigned_user.full_name if t.assigned_user else "Unassigned"
+
+    # Grab last interaction from patient if loaded
+    last_date = None
+    last_outcome = None
+    last_attempt = None
+    if p and p.interactions:
+        latest = p.interactions[0]
+        last_date = latest.work_date
+        last_outcome = latest.call_outcome
+        last_attempt = latest.attempt_number
+
+    return FollowUpTaskRead(
+        id=t.id,
+        patient_id=t.patient_id,
+        patient_name=p.full_name if p else "Unknown",
+        patient_phone=p.phone_number if p else "",
+        patient_account_masked=masked,
+        practice_id=t.practice_id,
+        assigned_user_id=t.assigned_user_id,
+        assigned_user_name=assigned_name,
+        source_interaction_id=t.source_interaction_id,
+        sequence_id=t.sequence_id,
+        follow_up_type=t.follow_up_type,
+        priority=t.priority,
+        status=t.status,
+        due_date=t.due_date,
+        due_time=t.due_time,
+        notes=t.notes,
+        last_interaction_date=last_date,
+        last_outcome=last_outcome,
+        current_attempt_number=last_attempt,
+        completed_at=t.completed_at,
+        resolution_interaction_id=t.resolution_interaction_id,
+        created_at=t.created_at,
+    )
+
+
+@router.get("/queue", response_model=FollowUpQueueResponse, summary="Get Prioritized Follow-up Queue")
+async def get_follow_up_queue(
+    assigned_user_id: Optional[uuid.UUID] = Query(None),
+    practice_id: Optional[uuid.UUID] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("followups:read")),
+):
+    """
+    Returns prioritized follow-up queue:
+    1. Overdue tasks (due_date < today)
+    2. Due today tasks (due_date == today)
+    3. Upcoming tasks (due_date > today)
+    """
+    today = get_current_work_date()
+    target_user = assigned_user_id or current_user.id
+
+    stmt = (
+        select(FollowUpTask)
+        .options(
+            selectinload(FollowUpTask.patient).selectinload(Patient.interactions),
+            selectinload(FollowUpTask.assigned_user),
+        )
+        .where(
+            FollowUpTask.status == "Pending",
+            FollowUpTask.assigned_user_id == target_user,
+        )
+    )
+    if practice_id:
+        stmt = stmt.where(FollowUpTask.practice_id == practice_id)
+
+    tasks = (await db.execute(stmt)).scalars().all()
+
+    overdue = []
+    due_today = []
+    upcoming = []
+
+    for t in tasks:
+        item = _to_task_read(t)
+        if t.due_date < today:
+            overdue.append(item)
+        elif t.due_date == today:
+            due_today.append(item)
+        else:
+            upcoming.append(item)
+
+    # Sort overdue by oldest due date first
+    overdue.sort(key=lambda x: x.due_date)
+    # Sort due today by due_time
+    due_today.sort(key=lambda x: (x.due_time or "23:59"))
+    # Sort upcoming nearest date first
+    upcoming.sort(key=lambda x: x.due_date)
+
+    return FollowUpQueueResponse(
+        overdue=overdue,
+        due_today=due_today,
+        upcoming=upcoming,
+        total_count=len(tasks),
+    )
+
+
+@router.patch("/{id}/cancel", summary="Cancel Follow-up Task")
+async def cancel_follow_up_task(
+    id: uuid.UUID,
+    reason: str = Query(..., min_length=3),
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("followups:manage")),
+):
+    task = (await db.execute(select(FollowUpTask).where(FollowUpTask.id == id))).scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Follow-up task not found.")
+
+    task.status = "Cancelled"
+    task.cancellation_reason = reason.strip()
+
+    ip = get_client_ip(request) if request else None
+    req_id = getattr(request.state, "request_id", None) if request and hasattr(request, "state") else None
+
+    await record_audit_event(
+        db=db,
+        action="FOLLOW_UP_TASK_CANCELLED",
+        entity_type="FollowUpTask",
+        entity_id=str(task.id),
+        user_id=current_user.id,
+        ip_address=ip,
+        request_id=req_id,
+        new_values={"reason": reason},
+    )
+    await db.commit()
+    return {"status": "success", "message": "Follow-up task cancelled."}

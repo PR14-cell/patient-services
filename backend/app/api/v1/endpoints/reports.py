@@ -1,0 +1,97 @@
+from datetime import date
+from typing import Optional
+import uuid
+from fastapi import APIRouter, Depends, Query, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.db.session import get_db
+from app.models.interaction import PatientInteraction
+from app.models.patient import Patient
+from app.models.production import ProductionLedger
+from app.models.user import User
+from app.permissions.rbac import require_permission
+from app.services.export_service import (
+    generate_daily_production_excel,
+    generate_interaction_history_excel,
+)
+
+router = APIRouter(prefix="/reports", tags=["Reports & Excel Exports"])
+
+
+@router.get("/export/interactions", summary="Export Full Interaction History (.xlsx)")
+async def export_interaction_history(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    employee_id: Optional[uuid.UUID] = Query(None),
+    call_direction: Optional[str] = Query(None),
+    call_outcome: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("reports:export")),
+):
+    stmt = (
+        select(PatientInteraction)
+        .options(
+            selectinload(PatientInteraction.patient),
+            selectinload(PatientInteraction.employee),
+        )
+        .order_by(PatientInteraction.work_date.desc(), PatientInteraction.interaction_timestamp.desc())
+    )
+
+    if start_date:
+        stmt = stmt.where(PatientInteraction.work_date >= start_date)
+    if end_date:
+        stmt = stmt.where(PatientInteraction.work_date <= end_date)
+    if employee_id:
+        stmt = stmt.where(PatientInteraction.employee_id == employee_id)
+    if call_direction:
+        stmt = stmt.where(PatientInteraction.call_direction == call_direction)
+    if call_outcome:
+        stmt = stmt.where(PatientInteraction.call_outcome == call_outcome)
+
+    interactions = (await db.execute(stmt)).scalars().all()
+    excel_stream = generate_interaction_history_excel(interactions)
+
+    filename = f"interaction_history_{date.today().strftime('%Y%m%d')}.xlsx"
+    return Response(
+        content=excel_stream.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/export/daily-production", summary="Export Deduplicated Daily Production (.xlsx)")
+async def export_daily_production(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    employee_id: Optional[uuid.UUID] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("reports:export")),
+):
+    stmt = (
+        select(ProductionLedger)
+        .options(
+            selectinload(ProductionLedger.patient),
+            selectinload(ProductionLedger.credited_employee),
+            selectinload(ProductionLedger.interaction),
+        )
+        .order_by(ProductionLedger.work_date.desc(), ProductionLedger.created_at.desc())
+    )
+
+    if start_date:
+        stmt = stmt.where(ProductionLedger.work_date >= start_date)
+    if end_date:
+        stmt = stmt.where(ProductionLedger.work_date <= end_date)
+    if employee_id:
+        stmt = stmt.where(ProductionLedger.credited_employee_id == employee_id)
+
+    ledgers = (await db.execute(stmt)).scalars().all()
+    excel_stream = generate_daily_production_excel(ledgers)
+
+    filename = f"daily_production_{date.today().strftime('%Y%m%d')}.xlsx"
+    return Response(
+        content=excel_stream.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

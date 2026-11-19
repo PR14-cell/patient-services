@@ -1,0 +1,68 @@
+from datetime import date, datetime
+from decimal import Decimal
+import uuid
+from typing import Optional
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class InteractionCreate(BaseModel):
+    patient_id: uuid.UUID
+    practice_id: Optional[uuid.UUID] = None
+    call_direction: str = Field(..., pattern="^(Incoming|Outgoing)$")
+    call_source: Optional[str] = None
+    call_outcome: str
+    notes: str = Field(..., min_length=1)
+
+    # Conditional outcome fields
+    appointment_date: Optional[date] = None
+    appointment_time: Optional[str] = None
+    callback_date: Optional[date] = None
+    callback_time: Optional[str] = None
+    follow_up_date: Optional[date] = None
+
+    originating_follow_up_id: Optional[uuid.UUID] = None
+
+    @model_validator(mode="after")
+    def validate_conditional_fields(self) -> "InteractionCreate":
+        if self.call_direction == "Outgoing" and not self.call_source:
+            raise ValueError("Call source is mandatory when call direction is Outgoing.")
+
+        outcome = self.call_outcome.strip().lower()
+        if outcome == "appointment booked" and not self.appointment_date:
+            raise ValueError("Appointment date is required when outcome is 'Appointment Booked'.")
+
+        if outcome == "rescheduled" and not self.appointment_date:
+            raise ValueError("New appointment date is required when outcome is 'Rescheduled'.")
+
+        if outcome == "call back" and not self.callback_date:
+            raise ValueError("Callback date is required when outcome is 'Call Back'.")
+
+        return self
+
+
+class InteractionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    patient_id: uuid.UUID
+    practice_id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_name: Optional[str] = None
+    sequence_id: uuid.UUID
+    work_date: date
+    interaction_timestamp: datetime
+    call_direction: str
+    call_source: Optional[str] = None
+    attempt_number: int
+    call_outcome: str
+    notes: str
+    appointment_date: Optional[date] = None
+    appointment_time: Optional[str] = None
+    callback_date: Optional[date] = None
+    callback_time: Optional[str] = None
+    follow_up_date: Optional[date] = None
+    is_production_credited: bool
+    credit_value: Decimal
+    credit_reason: Optional[str] = None
+    credited_interaction_id: Optional[uuid.UUID] = None
+    originating_follow_up_id: Optional[uuid.UUID] = None

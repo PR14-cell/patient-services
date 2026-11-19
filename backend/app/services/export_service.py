@@ -1,0 +1,155 @@
+import io
+from datetime import date
+from typing import Any, List, Optional
+import openpyxl
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+from app.core.security import sanitize_for_spreadsheet
+from app.models.interaction import PatientInteraction
+from app.models.production import ProductionLedger
+
+
+def create_styled_workbook(title: str) -> openpyxl.Workbook:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = title
+    ws.views.sheetView[0].showGridLines = True
+    return wb
+
+
+def apply_header_styling(ws, headers: List[str]):
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")  # Slate-800
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    header_alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    ws.append(headers)
+    ws.row_dimensions[1].height = 28
+
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = header_alignment
+
+
+def auto_fit_columns(ws, min_width=12, max_width=50):
+    thin_border = Border(
+        left=Side(style="thin", color="E2E8F0"),
+        right=Side(style="thin", color="E2E8F0"),
+        top=Side(style="thin", color="E2E8F0"),
+        bottom=Side(style="thin", color="E2E8F0"),
+    )
+    for col in ws.columns:
+        col_letter = get_column_letter(col[0].column)
+        max_len = 0
+        for cell in col:
+            cell.border = thin_border
+            if cell.row != 1:
+                cell.font = Font(name="Calibri", size=10)
+            if cell.value:
+                max_len = max(max_len, len(str(cell.value)))
+        ws.column_dimensions[col_letter].width = min(max(max_len + 3, min_width), max_width)
+
+
+def generate_interaction_history_excel(interactions: List[PatientInteraction]) -> io.BytesIO:
+    """Exports every interaction record (non-deduplicated)."""
+    wb = create_styled_workbook("Interaction History")
+    ws = wb.active
+
+    headers = [
+        "Patient Name",
+        "Account Number",
+        "Phone Number",
+        "Email",
+        "Address",
+        "Work Date",
+        "Work Time",
+        "Employee Username",
+        "Call Direction",
+        "Call Attempt",
+        "Call Source",
+        "Call Outcome",
+        "Interaction Notes",
+        "Follow-up Date",
+        "Appointment Date",
+        "Production Credit",
+        "Production Credit Reason",
+    ]
+    apply_header_styling(ws, headers)
+
+    for item in interactions:
+        patient = item.patient
+        emp = item.employee
+        work_time_str = item.interaction_timestamp.strftime("%H:%M:%S") if item.interaction_timestamp else ""
+        account_no = patient.account_number_last4 if patient and patient.account_number_last4 else "N/A"
+        credit_str = "Yes" if item.is_production_credited else "No"
+
+        row = [
+            sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),
+            sanitize_for_spreadsheet(f"***-**-{account_no}" if account_no != "N/A" else "N/A"),
+            sanitize_for_spreadsheet(patient.phone_number if patient else ""),
+            sanitize_for_spreadsheet(patient.email or ""),
+            sanitize_for_spreadsheet(f"{patient.address or ''}, {patient.city or ''} {patient.state or ''}".strip(", ")),
+            str(item.work_date),
+            work_time_str,
+            sanitize_for_spreadsheet(emp.email if emp else "Unknown"),
+            item.call_direction,
+            item.attempt_number,
+            sanitize_for_spreadsheet(item.call_source or ""),
+            item.call_outcome,
+            sanitize_for_spreadsheet(item.notes),
+            str(item.follow_up_date) if item.follow_up_date else "",
+            str(item.appointment_date) if item.appointment_date else "",
+            credit_str,
+            sanitize_for_spreadsheet(item.credit_reason or ""),
+        ]
+        ws.append(row)
+
+    auto_fit_columns(ws)
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output
+
+
+def generate_daily_production_excel(ledgers: List[ProductionLedger]) -> io.BytesIO:
+    """Exports strictly qualifying patient-level production credit records."""
+    wb = create_styled_workbook("Daily Production")
+    ws = wb.active
+
+    headers = [
+        "Work Date",
+        "Credited Employee Username",
+        "Patient Name",
+        "Account Number",
+        "Credited Interaction ID",
+        "Call Outcome",
+        "Production Credit",
+        "Relevant Notes",
+    ]
+    apply_header_styling(ws, headers)
+
+    for item in ledgers:
+        patient = item.patient
+        emp = item.credited_employee
+        interaction = item.interaction
+        account_no = patient.account_number_last4 if patient and patient.account_number_last4 else "N/A"
+
+        row = [
+            str(item.work_date),
+            sanitize_for_spreadsheet(emp.email if emp else "Unknown"),
+            sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),
+            sanitize_for_spreadsheet(f"***-**-{account_no}" if account_no != "N/A" else "N/A"),
+            str(item.interaction_id),
+            interaction.call_outcome if interaction else "",
+            float(item.credit_value),
+            sanitize_for_spreadsheet(interaction.notes if interaction else ""),
+        ]
+        ws.append(row)
+
+    auto_fit_columns(ws)
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output

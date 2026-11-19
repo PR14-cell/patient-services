@@ -1,0 +1,38 @@
+from app.db.base import Base
+from app.models.organization import Organization
+from app.models.practice import Practice
+from app.models.team import Team
+from app.models.rbac import Permission, Role, RolePermission, UserRole
+from app.models.user import LoginAttempt, MFARecoveryCode, User, UserMFA, UserSession
+from app.models.audit import AuditLog
+from app.models.otp import LoginOTPChallenge
+from app.models.patient import Patient
+from app.models.interaction import PatientInteraction
+from app.models.follow_up import FollowUpTask
+from app.models.appointment import Appointment
+from app.models.production import ProductionCorrectionLog, ProductionLedger, ProductionTarget
+
+__all__ = [
+    "Base",
+    "Organization",
+    "Practice",
+    "Team",
+    "Permission",
+    "Role",
+    "RolePermission",
+    "UserRole",
+    "LoginAttempt",
+    "MFARecoveryCode",
+    "User",
+    "UserMFA",
+    "UserSession",
+    "AuditLog",
+    "LoginOTPChallenge",
+    "Patient",
+    "PatientInteraction",
+    "FollowUpTask",
+    "Appointment",
+    "ProductionCorrectionLog",
+    "ProductionLedger",
+    "ProductionTarget",
+]

@@ -1,0 +1,38 @@
+from fastapi import APIRouter
+
+from app.api.v1.endpoints import (
+    appointments,
+    audit,
+    auth,
+    follow_ups,
+    health,
+    installation,
+    interactions,
+    patients,
+    practices,
+    production,
+    reports,
+    roles,
+    teams,
+    users,
+)
+
+api_router = APIRouter()
+
+# Core & Infrastructure
+api_router.include_router(health.router)
+api_router.include_router(installation.router)
+api_router.include_router(auth.router)
+api_router.include_router(users.router)
+api_router.include_router(roles.router)
+api_router.include_router(audit.router)
+
+# Operational Hub Domain
+api_router.include_router(practices.router)
+api_router.include_router(teams.router)
+api_router.include_router(patients.router)
+api_router.include_router(interactions.router)
+api_router.include_router(follow_ups.router)
+api_router.include_router(appointments.router)
+api_router.include_router(production.router)
+api_router.include_router(reports.router)
