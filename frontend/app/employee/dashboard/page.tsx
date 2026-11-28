@@ -77,9 +77,18 @@ export default function EmployeeDashboardPage() {
   const [metrics, setMetrics] = useState<EmployeeMetrics | null>(null);
   const [queue, setQueue] = useState<FollowUpQueue | null>(null);
   const [recentInteractions, setRecentInteractions] = useState<InteractionItem[]>([]);
+  const [startDate, setStartDate] = useState<string>(currentWorkDate || "");
+  const [endDate, setEndDate] = useState<string>(currentWorkDate || "");
   const [activeQueueTab, setActiveQueueTab] = useState<"due_today" | "overdue" | "upcoming">("due_today");
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (currentWorkDate) {
+      setStartDate((prev) => prev || currentWorkDate);
+      setEndDate((prev) => prev || currentWorkDate);
+    }
+  }, [currentWorkDate]);
 
   // Modal orchestration for working queue tasks
   const [workModalOpen, setWorkModalOpen] = useState(false);
@@ -90,20 +99,25 @@ export default function EmployeeDashboardPage() {
     setIsLoading(true);
     setLoadError(null);
     try {
+      const dateParams = new URLSearchParams();
+      if (startDate) dateParams.append("start_date", startDate);
+      if (endDate) dateParams.append("end_date", endDate);
+      const queryStr = dateParams.toString() ? `?${dateParams.toString()}` : "";
+
       const [metricsData, queueData, historyData] = await Promise.all([
-        apiClient.get<EmployeeMetrics>("/production/employee/today"),
+        apiClient.get<EmployeeMetrics>(`/production/employee/today${queryStr}`),
         apiClient.get<FollowUpQueue>("/follow-ups/queue"),
-        apiClient.get<InteractionItem[]>("/interactions/today"),
+        apiClient.get<InteractionItem[]>(`/interactions/today${queryStr}`),
       ]);
       setMetrics(metricsData);
       setQueue(queueData);
       setRecentInteractions(historyData || []);
     } catch (err: any) {
-      setLoadError(err?.message || "Failed to load today's workspace metrics.");
+      setLoadError(err?.message || "Failed to load workspace metrics.");
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [startDate, endDate]);
 
   useEffect(() => {
     loadDashboardData();
@@ -139,20 +153,39 @@ export default function EmployeeDashboardPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
             <div>
               <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                Welcome back, {user?.full_name}
+                Welcome, {user?.full_name}
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                {organizationName || "Patient Services Hub"} • Production pacing and follow-up queue for today (<span className="font-mono tabular-nums">{currentWorkDate}</span>).
+                {organizationName || "Patient Services Hub"} • <span className="font-mono tabular-nums">{currentWorkDate}</span>
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 rounded-md border border-slate-200 text-xs text-slate-700">
+                <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="text-slate-500">From:</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none font-mono tabular-nums cursor-pointer"
+                />
+                <span className="text-slate-400">–</span>
+                <span className="text-slate-500">To:</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none font-mono tabular-nums cursor-pointer"
+                />
+              </div>
+
               <button
                 onClick={loadDashboardData}
                 disabled={isLoading}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md hover:bg-slate-50 transition"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-                <span>Refresh Feed</span>
+                <span>Refresh</span>
               </button>
             </div>
           </div>
@@ -181,7 +214,7 @@ export default function EmployeeDashboardPage() {
                 {metrics?.total_interactions ?? 0}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                All patient calls & touches logged
+                Calls logged in period
               </p>
             </div>
 
@@ -189,7 +222,7 @@ export default function EmployeeDashboardPage() {
             <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">
-                  Unique Patients Serviced
+                  Unique Patients
                 </span>
                 <div className="w-7 h-7 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center">
                   <Users className="w-3.5 h-3.5" />
@@ -199,15 +232,15 @@ export default function EmployeeDashboardPage() {
                 {metrics?.unique_patients_worked ?? 0}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Distinct patients reached today
+                Patients reached
               </p>
             </div>
 
-            {/* Production Credits Earned */}
+            {/* Total Production */}
             <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">
-                  Credited Production
+                  Total Production
                 </span>
                 <div className="w-7 h-7 rounded-md bg-emerald-50 text-emerald-600 flex items-center justify-center">
                   <Award className="w-3.5 h-3.5" />
@@ -217,7 +250,7 @@ export default function EmployeeDashboardPage() {
                 {metrics?.patient_level_production_credits ?? 0}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Max 1 credit / patient / work date
+                Credited interactions
               </p>
             </div>
 
@@ -225,7 +258,7 @@ export default function EmployeeDashboardPage() {
             <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">
-                  Duplicate Same-Day Touches
+                  Additional Touches
                 </span>
                 <div className="w-7 h-7 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center">
                   <AlertTriangle className="w-3.5 h-3.5 text-slate-500" />
@@ -235,7 +268,7 @@ export default function EmployeeDashboardPage() {
                 {metrics?.non_creditable_additional_interactions ?? 0}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Same-day secondary patient touches
+                Same-day repeat touches
               </p>
             </div>
           </div>
@@ -246,7 +279,7 @@ export default function EmployeeDashboardPage() {
               <div className="flex items-center gap-2">
                 <Target className="w-3.5 h-3.5 text-blue-600" />
                 <span className="text-xs font-semibold text-slate-800">
-                  Daily Production Target
+                  Daily Goal
                 </span>
               </div>
               <div className="text-xs font-medium text-slate-700 font-mono tabular-nums">
@@ -269,7 +302,7 @@ export default function EmployeeDashboardPage() {
               <div className="p-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Clock className="w-3.5 h-3.5 text-slate-700" />
-                  <h2 className="text-xs font-semibold text-slate-900">Prioritized Follow-up Queue</h2>
+                  <h2 className="text-xs font-semibold text-slate-900">Follow-ups</h2>
                 </div>
                 
                 {/* Tabs */}
@@ -351,7 +384,7 @@ export default function EmployeeDashboardPage() {
                         onClick={() => handleWorkTask(task)}
                         className="shrink-0 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1 transition"
                       >
-                        <span>Touch</span>
+                        <span>Log Interaction</span>
                         <ArrowRight className="w-3 h-3" />
                       </button>
                     </div>
@@ -365,7 +398,7 @@ export default function EmployeeDashboardPage() {
               <div className="p-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                  <h2 className="text-xs font-semibold text-slate-900">Today&apos;s Recorded Activity</h2>
+                  <h2 className="text-xs font-semibold text-slate-900">Activity</h2>
                 </div>
                 <span className="text-xs font-medium text-slate-500 font-mono tabular-nums">
                   {recentInteractions.length} Total
@@ -375,7 +408,7 @@ export default function EmployeeDashboardPage() {
               <div className="p-3 divide-y divide-slate-100 flex-1 max-h-[440px] overflow-y-auto">
                 {recentInteractions.length === 0 ? (
                   <div className="py-10 text-center text-slate-400 text-xs">
-                    No interactions logged yet today. Click &quot;New Interaction&quot; to begin.
+                    No interactions logged today. Click &quot;Log Interaction&quot; to start.
                   </div>
                 ) : (
                   recentInteractions.map((item) => (

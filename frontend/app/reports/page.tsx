@@ -8,7 +8,6 @@ import { useOrganization } from "@/features/organization/OrganizationContext";
 import {
   FileSpreadsheet,
   Download,
-  CheckCircle2,
   FileCheck,
   AlertCircle,
 } from "lucide-react";
@@ -105,11 +104,11 @@ export default function ReportsPage() {
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4 text-slate-700" />
                 <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                  Operations reports & Excel exports
+                  Reports
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Generate formatted server-side openpyxl spreadsheets for interaction audit trail or deduplicated production payroll.
+                Export interaction history and production summaries.
               </p>
             </div>
           </div>
@@ -123,7 +122,7 @@ export default function ReportsPage() {
           )}
           <div className="bg-white p-4 rounded-md border border-slate-200 shadow-sm space-y-3">
             <h2 className="text-xs font-semibold text-slate-900">
-              Report parameters & scope
+              Export Filters
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -199,26 +198,11 @@ export default function ReportsPage() {
                   <FileSpreadsheet className="w-4 h-4" />
                 </div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Full interaction history export
+                  Interaction History
                 </h3>
                 <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                  Complete operational audit log of every call attempt, voicemail, confirmation, callback, and rescheduled appointment. Contains all patient touches regardless of deduplication status.
+                  All calls, voicemails, confirmations, and callbacks logged in the selected date range.
                 </p>
-
-                <div className="mt-3 space-y-1.5 text-xs text-slate-600">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                    <span>Includes outbound attempt sequencing & call sources</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                    <span>Includes employee username, timestamps & detailed notes</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                    <span>Indicates credit status (1.00 vs 0.00 with explanation)</span>
-                  </div>
-                </div>
               </div>
 
               <button
@@ -227,7 +211,7 @@ export default function ReportsPage() {
                 className="w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{isExportingInteractions ? "Generating..." : "Download interaction history (.xlsx)"}</span>
+                <span>{isExportingInteractions ? "Generating..." : "Download Interactions (.xlsx)"}</span>
               </button>
             </div>
 
@@ -238,26 +222,11 @@ export default function ReportsPage() {
                   <FileCheck className="w-4 h-4" />
                 </div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Qualifying daily production export
+                  Daily Production
                 </h3>
                 <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                  Official deduplicated production ledger. Contains exclusively the qualifying records that earned 1.00 production credit under the business rule (1 credit per patient per work date).
+                  Qualifying interactions that earned 1.00 daily credit (one per patient per day).
                 </p>
-
-                <div className="mt-3 space-y-1.5 text-xs text-slate-600">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                    <span>Deduplicated by organization_id + patient_id + work_date</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                    <span>Formatted for operations management & incentive calculation</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                    <span>Includes originating touch ID and employee code</span>
-                  </div>
-                </div>
               </div>
 
               <button
@@ -266,7 +235,7 @@ export default function ReportsPage() {
                 className="w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{isExportingProduction ? "Generating..." : "Download qualifying production (.xlsx)"}</span>
+                <span>{isExportingProduction ? "Generating..." : "Download Production (.xlsx)"}</span>
               </button>
             </div>
 

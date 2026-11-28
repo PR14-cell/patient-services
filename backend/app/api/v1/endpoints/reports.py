@@ -6,12 +6,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.deps import get_current_active_user
 from app.db.session import get_db
 from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
 from app.models.production import ProductionLedger
 from app.models.user import User
-from app.permissions.rbac import require_permission
+from app.permissions.rbac import get_user_permissions
 from app.services.export_service import (
     generate_daily_production_excel,
     generate_interaction_history_excel,
@@ -31,8 +32,11 @@ async def export_interaction_history(
     call_direction: Optional[str] = Query(None),
     call_outcome: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("reports:export")),
+    current_user: User = Depends(get_current_active_user),
 ):
+    user_perms = get_user_permissions(current_user)
+    can_export_all = "reports:export" in user_perms
+
     stmt = (
         select(PatientInteraction)
         .options(
@@ -42,15 +46,18 @@ async def export_interaction_history(
         .order_by(PatientInteraction.work_date.desc(), PatientInteraction.interaction_timestamp.desc())
     )
 
+    if not can_export_all:
+        stmt = stmt.where(PatientInteraction.employee_id == current_user.id)
+    elif employee_id:
+        stmt = stmt.where(PatientInteraction.employee_id == employee_id)
+
     if start_date:
         stmt = stmt.where(PatientInteraction.work_date >= start_date)
     if end_date:
         stmt = stmt.where(PatientInteraction.work_date <= end_date)
-    if employee_id:
-        stmt = stmt.where(PatientInteraction.employee_id == employee_id)
     if practice_id:
         stmt = stmt.where(PatientInteraction.practice_id == practice_id)
-    if team_id:
+    if team_id and can_export_all:
         stmt = stmt.join(User, PatientInteraction.employee_id == User.id).where(User.team_id == team_id)
     if call_direction:
         stmt = stmt.where(PatientInteraction.call_direction == call_direction)
@@ -76,8 +83,11 @@ async def export_daily_production(
     practice_id: Optional[uuid.UUID] = Query(None),
     team_id: Optional[uuid.UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("reports:export")),
+    current_user: User = Depends(get_current_active_user),
 ):
+    user_perms = get_user_permissions(current_user)
+    can_export_all = "reports:export" in user_perms
+
     stmt = (
         select(ProductionLedger)
         .options(
@@ -88,15 +98,18 @@ async def export_daily_production(
         .order_by(ProductionLedger.work_date.desc(), ProductionLedger.created_at.desc())
     )
 
+    if not can_export_all:
+        stmt = stmt.where(ProductionLedger.credited_employee_id == current_user.id)
+    elif employee_id:
+        stmt = stmt.where(ProductionLedger.credited_employee_id == employee_id)
+
     if start_date:
         stmt = stmt.where(ProductionLedger.work_date >= start_date)
     if end_date:
         stmt = stmt.where(ProductionLedger.work_date <= end_date)
-    if employee_id:
-        stmt = stmt.where(ProductionLedger.credited_employee_id == employee_id)
     if practice_id:
         stmt = stmt.where(ProductionLedger.practice_id == practice_id)
-    if team_id:
+    if team_id and can_export_all:
         stmt = stmt.join(User, ProductionLedger.credited_employee_id == User.id).where(User.team_id == team_id)
 
     ledgers = (await db.execute(stmt)).scalars().all()

@@ -50,6 +50,17 @@ interface PatientLookupResult {
   last_interaction?: LastInteraction;
 }
 
+interface InteractionLogItem {
+  id: string;
+  work_date: string;
+  interaction_timestamp: string;
+  call_direction: string;
+  attempt_number: number;
+  call_outcome: string;
+  notes: string;
+  employee_name?: string;
+}
+
 interface Practice {
   id: string;
   name: string;
@@ -62,6 +73,7 @@ interface InteractionModalProps {
   onSuccess?: () => void;
   preselectedPatientId?: string;
   preselectedFollowUpId?: string;
+  initialStep?: "lookup" | "create_patient";
 }
 
 function formatPhoneInput(value: string): string {
@@ -77,12 +89,13 @@ export function InteractionModal({
   onSuccess,
   preselectedPatientId,
   preselectedFollowUpId,
+  initialStep = "lookup",
 }: InteractionModalProps) {
   const { user } = useAuth();
   const { organizationName, currentWorkDate } = useOrganization();
 
-  // Wizard state: "lookup" | "create_patient" | "interaction" | "result"
-  const [step, setStep] = useState<"lookup" | "create_patient" | "interaction" | "result">("lookup");
+  // Wizard state: "lookup" | "create_patient" | "interaction"
+  const [step, setStep] = useState<"lookup" | "create_patient" | "interaction">("lookup");
 
   // Search states
   const [searchAccount, setSearchAccount] = useState("");
@@ -91,8 +104,11 @@ export function InteractionModal({
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
 
-  // Selected patient
+  // Selected patient & their previous logs
   const [selectedPatient, setSelectedPatient] = useState<PatientLookupResult | null>(null);
+  const [patientLogs, setPatientLogs] = useState<InteractionLogItem[]>([]);
+  const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+  const [showLogs, setShowLogs] = useState(true);
 
   // Practices list for creating patient
   const [practices, setPractices] = useState<Practice[]>([]);
@@ -121,9 +137,6 @@ export function InteractionModal({
   const [followUpDate, setFollowUpDate] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [interactionError, setInteractionError] = useState<string | null>(null);
-
-  // Result state
-  const [submissionResult, setSubmissionResult] = useState<any>(null);
 
   // Load practices on open
   useEffect(() => {
@@ -164,7 +177,6 @@ export function InteractionModal({
     setFollowUpDate("");
     setPatientCreateError(null);
     setInteractionError(null);
-    setSubmissionResult(null);
 
     if (preselectedPatientId) {
       apiClient
@@ -178,14 +190,63 @@ export function InteractionModal({
           setStep("lookup");
         });
     } else {
-      setStep("lookup");
+      setStep(initialStep);
       setSearchResults([]);
       setHasSearched(false);
       setSearchAccount("");
       setSearchPhone("");
       setSelectedPatient(null);
+      setPatientLogs([]);
     }
-  }, [isOpen, preselectedPatientId]);
+  }, [isOpen, preselectedPatientId, initialStep]);
+
+  // Live autocomplete search suggestions while typing
+  useEffect(() => {
+    if (!isOpen || step !== "lookup") return;
+    const cleanQuery = searchAccount.trim();
+    const cleanPhone = searchPhone.trim();
+    if (cleanQuery.length < 2 && cleanPhone.length < 2) {
+      setSearchResults([]);
+      setHasSearched(false);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
+      setHasSearched(true);
+      try {
+        const params = new URLSearchParams();
+        if (cleanQuery) params.append("q", cleanQuery);
+        if (cleanPhone) params.append("phone_number", cleanPhone);
+        if (!cleanQuery && cleanPhone) params.append("q", cleanPhone);
+        const results = await apiClient.get<PatientLookupResult[]>(`/patients/lookup?${params.toString()}`);
+        setSearchResults(results || []);
+      } catch {
+        setSearchResults([]);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 200);
+
+    return () => clearTimeout(timer);
+  }, [isOpen, step, searchAccount, searchPhone]);
+
+  // Load full previous interaction logs whenever an existing patient is selected
+  useEffect(() => {
+    if (!isOpen || !selectedPatient?.id || step !== "interaction") return;
+    setIsLoadingLogs(true);
+    apiClient
+      .get<InteractionLogItem[]>(`/interactions/patient/${selectedPatient.id}`)
+      .then((logs) => {
+        setPatientLogs(logs || []);
+      })
+      .catch(() => {
+        setPatientLogs([]);
+      })
+      .finally(() => {
+        setIsLoadingLogs(false);
+      });
+  }, [isOpen, selectedPatient?.id, step]);
 
   if (!isOpen) return null;
 
@@ -304,19 +365,28 @@ export function InteractionModal({
         if (callbackTime) payload.callback_time = callbackTime;
       }
 
-      if (followUpDate && (callOutcome === "Voicemail" || callOutcome === "Confirmed" || callOutcome === "Cancellation")) {
+      if (
+        followUpDate &&
+        (callOutcome === "Voicemail" ||
+          callOutcome === "Confirmed" ||
+          callOutcome === "Cancellation" ||
+          callOutcome === "Others")
+      ) {
         payload.follow_up_date = followUpDate;
       }
 
       const res = await apiClient.post<any>("/interactions", payload);
-      setSubmissionResult(res);
-      setStep("result");
 
-      // Immediate state & cache invalidation
+      // Immediate state & cache invalidation + close modal
       if (onSuccess) onSuccess();
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("interaction_logged", { detail: res }));
+        window.dispatchEvent(
+          new CustomEvent("interaction_logged", {
+            detail: { ...res, patient_name: selectedPatient.full_name },
+          })
+        );
       }
+      onClose();
     } catch (err: any) {
       setInteractionError(err?.message || "Failed to record interaction.");
     } finally {
@@ -336,13 +406,12 @@ export function InteractionModal({
             </div>
             <div>
               <h2 className="text-sm font-semibold tracking-tight">
-                {step === "lookup" && "Quick Patient Lookup"}
-                {step === "create_patient" && "Register New Patient"}
-                {step === "interaction" && "Record Patient Interaction"}
-                {step === "result" && "Interaction Recorded"}
+                {step === "lookup" && "Find Patient"}
+                {step === "create_patient" && "New Patient"}
+                {step === "interaction" && "Log Interaction"}
               </h2>
               <p className="text-[11px] text-slate-400 font-mono">
-                {organizationName || "Patient Services Hub"} • Org Work Date: {currentWorkDate}
+                {organizationName || "Patient Services Hub"} • Work Date: {currentWorkDate}
               </p>
             </div>
           </div>
@@ -354,27 +423,25 @@ export function InteractionModal({
           </button>
         </div>
 
-        {/* STEP 1: QUICK PATIENT LOOKUP */}
+        {/* STEP 1: FIND PATIENT */}
         {step === "lookup" && (
           <div className="p-5 space-y-4">
-            <div className="bg-slate-50 border border-slate-200 rounded-md p-3 text-xs text-slate-700 flex items-start gap-2">
-              <Search className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-semibold text-slate-900">Lookup First:</span> Search by Account Number or Phone Number before creating a new record to avoid accidental duplicate profiles.
-              </div>
-            </div>
+            <p className="text-xs text-slate-600">
+              Search by name, account number, or phone number.
+            </p>
 
             <form onSubmit={handleSearch} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Account Number
+                  Name or Account #
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. ACC-10023"
+                  autoFocus
+                  placeholder="e.g. Maria Garcia or ACC-10023"
                   value={searchAccount}
                   onChange={(e) => setSearchAccount(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 />
               </div>
 
@@ -409,7 +476,7 @@ export function InteractionModal({
                   className="flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  <span>+ Register New Patient Instead</span>
+                  <span>+ New Patient</span>
                 </button>
 
                 <button
@@ -418,23 +485,24 @@ export function InteractionModal({
                   className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition flex items-center gap-1.5"
                 >
                   <Search className="w-3.5 h-3.5" />
-                  <span>{isSearching ? "Searching..." : "Search Patient"}</span>
+                  <span>{isSearching ? "Searching..." : "Search"}</span>
                 </button>
               </div>
             </form>
 
-            {/* Search Results Display */}
+            {/* Live Dropdown Suggestions / Search Results */}
             {hasSearched && (
               <div className="pt-2 border-t border-slate-200">
-                <div className="text-xs font-semibold text-slate-600 mb-2">
-                  Matching Patients ({searchResults.length})
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-600 mb-2">
+                  <span>Suggestions ({searchResults.length})</span>
+                  {isSearching && <span className="text-[11px] font-normal text-slate-400">Searching...</span>}
                 </div>
 
-                {searchResults.length === 0 ? (
+                {searchResults.length === 0 && !isSearching ? (
                   <div className="p-4 text-center bg-slate-50 rounded-md border border-dashed border-slate-300">
                     <p className="text-xs font-medium text-slate-700 mb-0.5">No matching patients found</p>
                     <p className="text-[11px] text-slate-500 mb-3">
-                      No records match account &quot;{searchAccount}&quot; or phone &quot;{searchPhone}&quot;.
+                      No records match &quot;{searchAccount || searchPhone}&quot;.
                     </p>
                     <button
                       onClick={() => {
@@ -502,7 +570,9 @@ export function InteractionModal({
                           }}
                           className="shrink-0 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs transition flex items-center justify-center gap-1.5"
                         >
-                          <span>Select & Record</span>
+                          <span className="font-semibold text-xs">
+                            Select
+                          </span>
                           <ArrowRight className="w-3 h-3" />
                         </button>
                       </div>
@@ -639,7 +709,7 @@ export function InteractionModal({
                 disabled={isSubmitting || practices.length === 0}
                 className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition"
               >
-                {isSubmitting ? "Saving..." : "Create Patient & Proceed"}
+                {isSubmitting ? "Saving..." : "Save & Continue"}
               </button>
             </div>
           </form>
@@ -666,6 +736,69 @@ export function InteractionModal({
               </button>
             </div>
 
+            {/* Previous Logs for Existing Patient */}
+            <div className="border border-slate-200 rounded-md overflow-hidden bg-white">
+              <button
+                type="button"
+                onClick={() => setShowLogs((prev) => !prev)}
+                className="w-full px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Previous Logs ({isLoadingLogs ? "..." : patientLogs.length})</span>
+                </span>
+                <span className="text-[11px] text-blue-600 font-medium">
+                  {showLogs ? "Hide" : "Show"}
+                </span>
+              </button>
+
+              {showLogs && (
+                <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 px-3">
+                  {isLoadingLogs ? (
+                    <div className="py-3 text-center text-[11px] text-slate-400">
+                      Loading previous logs...
+                    </div>
+                  ) : patientLogs.length === 0 ? (
+                    <div className="py-3 text-center text-[11px] text-slate-400">
+                      No previous logs for this patient.
+                    </div>
+                  ) : (
+                    patientLogs.map((log) => (
+                      <div key={log.id} className="py-2 space-y-0.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono text-[11px] font-semibold text-slate-800 tabular-nums">
+                              {log.work_date}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono tabular-nums">
+                              {new Date(log.interaction_timestamp).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                            <span className="text-[11px] font-medium text-blue-700">
+                              • {log.call_outcome}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              ({log.call_direction} #{log.attempt_number})
+                            </span>
+                          </div>
+                          {log.employee_name && (
+                            <span className="text-[10px] text-slate-500 shrink-0">
+                              {log.employee_name}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-snug">
+                          {log.notes}
+                        </p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
             {interactionError && (
               <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
@@ -676,8 +809,8 @@ export function InteractionModal({
             {/* Read-Only Context Fields */}
             <div className="grid grid-cols-2 gap-2 bg-slate-50 p-2.5 rounded-md border border-slate-200 text-xs text-slate-600">
               <div>
-                <span className="text-slate-500">Recording User:</span>
-                <div className="text-slate-900 font-medium truncate">{user?.full_name} ({user?.email})</div>
+                <span className="text-slate-500">Logged by:</span>
+                <div className="text-slate-900 font-medium truncate">{user?.full_name}</div>
               </div>
               <div>
                 <span className="text-slate-500">Work Date:</span>
@@ -748,6 +881,7 @@ export function InteractionModal({
                   <option value="Rescheduled">Rescheduled</option>
                   <option value="Appointment Booked">Appointment Booked</option>
                   <option value="Call Back">Call Back</option>
+                  <option value="Others">Others</option>
                 </select>
               </div>
 
@@ -811,7 +945,10 @@ export function InteractionModal({
               )}
 
               {/* CONDITIONAL: Voicemail or optional follow-up */}
-              {(callOutcome === "Voicemail" || callOutcome === "Confirmed" || callOutcome === "Cancellation") && (
+              {(callOutcome === "Voicemail" ||
+                callOutcome === "Confirmed" ||
+                callOutcome === "Cancellation" ||
+                callOutcome === "Others") && (
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Schedule Follow-up Date {callOutcome === "Voicemail" ? "(Recommended)" : "(Optional)"}
@@ -833,7 +970,7 @@ export function InteractionModal({
                 <textarea
                   required
                   rows={3}
-                  placeholder="Record interaction summary, patient response, and next steps..."
+                  placeholder="Call summary and next steps..."
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -855,78 +992,10 @@ export function InteractionModal({
                 className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition flex items-center gap-1.5"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{isSubmitting ? "Recording..." : "Save Interaction"}</span>
+                <span>{isSubmitting ? "Saving..." : "Save Interaction"}</span>
               </button>
             </div>
           </form>
-        )}
-
-        {/* STEP 4: SUBMISSION CONFIRMATION / DEDUPLICATION STATUS */}
-        {step === "result" && submissionResult && (
-          <div className="p-6 text-center space-y-3">
-            <div className="w-12 h-12 rounded-full mx-auto flex items-center justify-center bg-emerald-50 border border-emerald-200 text-emerald-600">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">Interaction Successfully Recorded</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Logged for <span className="font-medium text-slate-700">{selectedPatient?.full_name}</span> • Work Date: <span className="font-mono tabular-nums">{submissionResult.work_date}</span>
-              </p>
-            </div>
-
-            {/* Production Deduplication Status Card */}
-            <div className={`p-3 rounded-md border text-left text-xs ${
-              submissionResult.is_production_credited
-                ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-                : "bg-amber-50 border-amber-200 text-amber-900"
-            }`}>
-              <div className="flex items-center justify-between mb-1">
-                <span className="font-semibold text-xs">
-                  Daily Production Credit Status
-                </span>
-                <span className={`px-2 py-0.5 rounded text-[11px] font-mono tabular-nums font-semibold ${
-                  submissionResult.is_production_credited
-                    ? "bg-emerald-600 text-white"
-                    : "bg-amber-500 text-white"
-                }`}>
-                  Credit: {submissionResult.credit_value}
-                </span>
-              </div>
-              <p className="text-[11px] mt-0.5">
-                {submissionResult.is_production_credited
-                  ? "Qualifying interaction earned 1.00 daily production credit."
-                  : (submissionResult.credit_reason || "Same-day duplicate patient interaction: recorded in history without additional production credit.")}
-              </p>
-              <div className="mt-1.5 text-[10px] text-slate-500 font-mono">
-                Attempt Sequence: #{submissionResult.attempt_number}
-              </div>
-            </div>
-
-            <div className="pt-2 flex items-center justify-center gap-2">
-              <button
-                onClick={() => {
-                  setStep("lookup");
-                  setSearchAccount("");
-                  setSearchPhone("");
-                  setSelectedPatient(null);
-                  setSearchResults([]);
-                  setHasSearched(false);
-                  setNotes("");
-                  setSubmissionResult(null);
-                }}
-                className="px-3 py-1.5 border border-slate-300 hover:bg-slate-50 rounded-md text-xs font-medium text-slate-700"
-              >
-                Log Another Patient
-              </button>
-              <button
-                onClick={onClose}
-                className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs"
-              >
-                Done
-              </button>
-            </div>
-          </div>
         )}
 
       </div>

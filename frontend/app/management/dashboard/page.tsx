@@ -68,7 +68,8 @@ export default function ManagementDashboardPage() {
   const { organizationName, currentWorkDate } = useOrganization();
 
   const [data, setData] = useState<ManagerData | null>(null);
-  const [selectedDate, setSelectedDate] = useState<string>(currentWorkDate);
+  const [startDate, setStartDate] = useState<string>(currentWorkDate);
+  const [endDate, setEndDate] = useState<string>(currentWorkDate);
   const [searchTerm, setSearchTerm] = useState("");
   const [isLoading, setIsLoading] = useState(true);
 
@@ -77,19 +78,23 @@ export default function ManagementDashboardPage() {
   const [drilldownInteractions, setDrilldownInteractions] = useState<InteractionDetail[]>([]);
   const [isDrilldownLoading, setIsDrilldownLoading] = useState(false);
 
-  // Update selectedDate if currentWorkDate updates initially
+  // Update dates if currentWorkDate updates initially
   useEffect(() => {
     if (currentWorkDate) {
-      setSelectedDate(currentWorkDate);
+      setStartDate((prev) => prev || currentWorkDate);
+      setEndDate((prev) => prev || currentWorkDate);
     }
   }, [currentWorkDate]);
 
   const loadManagementData = useCallback(async () => {
-    if (!selectedDate) return;
+    if (!startDate) return;
     setIsLoading(true);
     try {
+      const params = new URLSearchParams();
+      params.append("start_date", startDate);
+      if (endDate) params.append("end_date", endDate);
       const res = await apiClient.get<ManagerData>(
-        `/production/management/metrics?work_date=${selectedDate}`
+        `/production/management/metrics?${params.toString()}`
       );
       setData(res);
     } catch {
@@ -97,7 +102,7 @@ export default function ManagementDashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [selectedDate]);
+  }, [startDate, endDate]);
 
   useEffect(() => {
     loadManagementData();
@@ -119,8 +124,11 @@ export default function ManagementDashboardPage() {
     setDrilldownEmployee(emp);
     setIsDrilldownLoading(true);
     try {
+      const params = new URLSearchParams();
+      if (startDate) params.append("start_date", startDate);
+      if (endDate) params.append("end_date", endDate);
       const res = await apiClient.get<InteractionDetail[]>(
-        `/interactions/employee/${emp.employee_id}?work_date=${selectedDate}`
+        `/interactions/employee/${emp.employee_id}?${params.toString()}`
       );
       setDrilldownInteractions(res || []);
     } catch {
@@ -153,23 +161,31 @@ export default function ManagementDashboardPage() {
               <div className="flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-slate-700" />
                 <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                  Management & Production Matrix
+                  Dashboard
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                {organizationName || "Patient Services Hub"} • Team Production Attainment & Real-Time Production Ledger
+                {organizationName || "Patient Services Hub"} • Team activity and daily production
               </p>
             </div>
 
-            {/* Date Picker & Refresh */}
-            <div className="flex items-center gap-2.5">
-              <div className="flex items-center gap-2 px-2.5 py-1 bg-slate-50 rounded-md border border-slate-200 text-xs font-medium text-slate-700">
+            {/* Date Range Picker & Refresh */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 rounded-md border border-slate-200 text-xs font-medium text-slate-700">
                 <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                <span className="text-slate-500">Work Date:</span>
+                <span className="text-slate-500">From:</span>
                 <input
                   type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
+                />
+                <span className="text-slate-400">–</span>
+                <span className="text-slate-500">To:</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
                   className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
                 />
               </div>
@@ -189,52 +205,52 @@ export default function ManagementDashboardPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <span className="text-xs font-medium text-slate-600">
-                Organization Interactions
+                Total Interactions
               </span>
               <div className="mt-1 text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums">
                 {summary?.total_interactions ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Total touches recorded</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">All calls logged</p>
             </div>
 
             <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <span className="text-xs font-medium text-slate-600">
-                Unique Patients Serviced
+                Unique Patients
               </span>
               <div className="mt-1 text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums">
                 {summary?.unique_patients_worked ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Distinct patients reached</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Patients reached</p>
             </div>
 
             <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <span className="text-xs font-medium text-slate-600">
-                Credited Production
+                Total Production
               </span>
               <div className="mt-1 text-2xl font-bold tracking-tight text-blue-600 font-mono tabular-nums">
                 {summary?.patient_level_production_credits ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Deduplicated patient credits</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Credited interactions</p>
             </div>
 
             <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <span className="text-xs font-medium text-slate-600">
-                Duplicate Same-Day Touches
+                Additional Touches
               </span>
               <div className="mt-1 text-2xl font-bold tracking-tight text-slate-600 font-mono tabular-nums">
                 {summary?.non_creditable_additional_interactions ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Credit value 0.00</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Same-day repeats (0.00 credit)</p>
             </div>
           </div>
 
-          {/* EMPLOYEE PRODUCTION MATRIX TABLE */}
+          {/* EMPLOYEE PRODUCTION TABLE */}
           <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-3.5 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-slate-700" />
                 <h2 className="text-xs font-semibold text-slate-900">
-                  Employee Daily Production & Target Attainment
+                  Team Production
                 </h2>
               </div>
 
@@ -261,15 +277,15 @@ export default function ManagementDashboardPage() {
                     <th className="py-2.5 px-3 text-right">Unique Patients</th>
                     <th className="py-2.5 px-3 text-right font-semibold text-slate-900">Credits Earned</th>
                     <th className="py-2.5 px-3 text-right">Target</th>
-                    <th className="py-2.5 px-3 text-right">Attainment</th>
-                    <th className="py-2.5 px-3 text-center">Inspect Activity</th>
+                    <th className="py-2.5 px-3 text-right">Goal %</th>
+                    <th className="py-2.5 px-3 text-center">Activity</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
                   {filteredEmployees.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-10 text-center text-slate-400">
-                        No employee production records found for {selectedDate}.
+                        No employee production records found for this period.
                       </td>
                     </tr>
                   ) : (
@@ -312,7 +328,7 @@ export default function ManagementDashboardPage() {
                               className="px-2 py-1 border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 transition"
                             >
                               <Eye className="w-3 h-3 text-slate-500" />
-                              <span>Drill-down</span>
+                              <span>View</span>
                             </button>
                           </td>
                         </tr>
@@ -332,10 +348,10 @@ export default function ManagementDashboardPage() {
               <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white border-b border-slate-800">
                 <div>
                   <h3 className="text-xs font-semibold">
-                    Activity Audit: {drilldownEmployee.employee_name}
+                    Employee Activity: {drilldownEmployee.employee_name}
                   </h3>
                   <p className="text-[11px] text-slate-400 font-mono tabular-nums">
-                    Work Date: {selectedDate} • {drilldownInteractions.length} Total Recorded Touches
+                    {startDate}{endDate && endDate !== startDate ? ` – ${endDate}` : ""} • {drilldownInteractions.length} interactions
                   </p>
                 </div>
                 <button
@@ -353,7 +369,7 @@ export default function ManagementDashboardPage() {
                   </div>
                 ) : drilldownInteractions.length === 0 ? (
                   <div className="py-10 text-center text-slate-400 text-xs">
-                    No recorded interactions for this employee on {selectedDate}.
+                    No recorded interactions for this employee in this period.
                   </div>
                 ) : (
                   drilldownInteractions.map((item) => (

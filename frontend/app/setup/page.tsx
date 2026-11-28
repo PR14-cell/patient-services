@@ -49,9 +49,9 @@ export default function SetupPage() {
           <div className="w-10 h-10 rounded-md bg-slate-900 text-white flex items-center justify-center mx-auto mb-3 shadow-sm">
             <Shield className="w-5 h-5" />
           </div>
-          <h1 className="text-base font-semibold tracking-tight text-slate-900">System initialization</h1>
+          <h1 className="text-base font-semibold tracking-tight text-slate-900">Initial Setup</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Patient Services Hub • Initial administrator setup
+            Create your administrator account
           </p>
         </div>
 
@@ -100,7 +100,7 @@ export default function SetupPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Master password (min 12 chars, upper, lower, digit, symbol)
+                Password (min 12 chars)
               </label>
               <input
                 type="password"
@@ -132,7 +132,7 @@ export default function SetupPage() {
                 disabled={isSubmitting}
                 className="w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-medium rounded-md shadow-sm transition cursor-pointer"
               >
-                <span>{isSubmitting ? "Configuring hub..." : "Complete hub initialization"}</span>
+                <span>{isSubmitting ? "Creating account..." : "Create Account"}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

@@ -108,8 +108,10 @@ async def get_patient_interactions(
 async def _fetch_employee_interactions(
     db: AsyncSession,
     target_emp: uuid.UUID,
-    target_date: date,
+    start_date: date,
+    end_date: Optional[date] = None,
 ) -> List[InteractionRead]:
+    range_end = end_date or start_date
     stmt = (
         select(PatientInteraction)
         .options(
@@ -118,7 +120,7 @@ async def _fetch_employee_interactions(
         )
         .where(
             PatientInteraction.employee_id == target_emp,
-            PatientInteraction.work_date == target_date,
+            PatientInteraction.work_date.between(start_date, range_end),
         )
         .order_by(PatientInteraction.interaction_timestamp.desc())
     )
@@ -131,18 +133,23 @@ async def _fetch_employee_interactions(
 async def get_todays_interactions(
     employee_id: Optional[uuid.UUID] = Query(None),
     work_date: Optional[date] = Query(None),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("interactions:read")),
 ):
-    target_date = work_date or get_current_work_date()
+    range_start = start_date or work_date or get_current_work_date()
+    range_end = end_date or work_date or range_start
     target_emp = employee_id or current_user.id
-    return await _fetch_employee_interactions(db, target_emp=target_emp, target_date=target_date)
+    return await _fetch_employee_interactions(db, target_emp=target_emp, start_date=range_start, end_date=range_end)
 
 
 @router.get("/employee/{employee_id}", response_model=List[InteractionRead], summary="Get Employee Interactions for Work Date")
 async def get_employee_interactions_by_date(
     employee_id: uuid.UUID,
     work_date: Optional[date] = Query(None),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("interactions:read")),
 ):
@@ -153,5 +160,6 @@ async def get_employee_interactions_by_date(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient permissions to inspect another employee's activity.",
             )
-    target_date = work_date or get_current_work_date()
-    return await _fetch_employee_interactions(db, target_emp=employee_id, target_date=target_date)
+    range_start = start_date or work_date or get_current_work_date()
+    range_end = end_date or work_date or range_start
+    return await _fetch_employee_interactions(db, target_emp=employee_id, start_date=range_start, end_date=range_end)

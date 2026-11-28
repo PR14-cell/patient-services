@@ -58,6 +58,7 @@ export default function PatientsPage() {
   // Modal interaction trigger
   const [interactionModalOpen, setInteractionModalOpen] = useState(false);
   const [targetPatientId, setTargetPatientId] = useState<string | undefined>(undefined);
+  const [modalInitialStep, setModalInitialStep] = useState<"lookup" | "create_patient">("lookup");
 
   const loadPatients = useCallback(async (query: string = "") => {
     setIsLoading(true);
@@ -118,6 +119,7 @@ export default function PatientsPage() {
 
   const handleStartInteraction = (patientId: string) => {
     setTargetPatientId(patientId);
+    setModalInitialStep("lookup");
     setInteractionModalOpen(true);
   };
 
@@ -131,23 +133,24 @@ export default function PatientsPage() {
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-slate-700" />
                 <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                  Patient Directory & Interaction History
+                  Patients
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Centralized patient index across all client practices and clinical facilities.
+                Search and manage patients.
               </p>
             </div>
 
             <button
               onClick={() => {
                 setTargetPatientId(undefined);
+                setModalInitialStep("create_patient");
                 setInteractionModalOpen(true);
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>New Patient / Interaction</span>
+              <span>Add Patient</span>
             </button>
           </div>
 
@@ -158,7 +161,7 @@ export default function PatientsPage() {
                 <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Search by patient name, phone number, or account number..."
+                  placeholder="Search by name, phone, or account #..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-normal text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 transition"
@@ -179,12 +182,12 @@ export default function PatientsPage() {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
-                    <th className="py-2.5 px-3">Patient Name</th>
-                    <th className="py-2.5 px-3">Account Number</th>
-                    <th className="py-2.5 px-3">Phone Number</th>
+                    <th className="py-2.5 px-3">Name</th>
+                    <th className="py-2.5 px-3">Account #</th>
+                    <th className="py-2.5 px-3">Phone</th>
                     <th className="py-2.5 px-3">Facility</th>
                     <th className="py-2.5 px-3">Email</th>
-                    <th className="py-2.5 px-3">Created Date</th>
+                    <th className="py-2.5 px-3">Added</th>
                     <th className="py-2.5 px-3 text-center">Actions</th>
                   </tr>
                 </thead>
@@ -198,7 +201,7 @@ export default function PatientsPage() {
                   ) : patients.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-10 text-center text-slate-400">
-                        No patient records found. Use the search or click &quot;New Patient / Interaction&quot; above.
+                        No patients found.
                       </td>
                     </tr>
                   ) : (
@@ -230,7 +233,7 @@ export default function PatientsPage() {
                               className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-medium inline-flex items-center gap-1 transition shadow-xs"
                             >
                               <PhoneCall className="w-3 h-3" />
-                              <span>Touch</span>
+                              <span>Log Interaction</span>
                             </button>
                           </div>
                         </td>
@@ -332,8 +335,10 @@ export default function PatientsPage() {
           onClose={() => {
             setInteractionModalOpen(false);
             setTargetPatientId(undefined);
+            setModalInitialStep("lookup");
           }}
           preselectedPatientId={targetPatientId}
+          initialStep={modalInitialStep}
           onSuccess={loadPatients}
         />
       </AppShell>

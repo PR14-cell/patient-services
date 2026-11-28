@@ -35,19 +35,19 @@ export function Sidebar({ onOpenInteractionModal }: SidebarProps) {
       active: pathname.startsWith("/dashboard") || pathname.startsWith("/employee") || pathname.startsWith("/management"),
     },
     {
-      label: "Follow-up Queue",
+      label: "Follow-ups",
       href: "/follow-ups",
       icon: Clock,
       active: pathname.startsWith("/follow-ups"),
     },
     {
-      label: "Patient Directory",
+      label: "Patients",
       href: "/patients",
       icon: Users,
       active: pathname.startsWith("/patients"),
     },
     {
-      label: "Reports & Exports",
+      label: "Reports",
       href: "/reports",
       icon: FileSpreadsheet,
       active: pathname.startsWith("/reports"),
@@ -56,7 +56,7 @@ export function Sidebar({ onOpenInteractionModal }: SidebarProps) {
 
   if (isManagerOrAdmin) {
     navItems.push({
-      label: "Administration",
+      label: "Admin",
       href: "/admin",
       icon: Settings,
       active: pathname.startsWith("/admin"),
@@ -82,9 +82,11 @@ export function Sidebar({ onOpenInteractionModal }: SidebarProps) {
           <h1 className="text-xs font-semibold text-white leading-tight truncate">
             {organizationName || "Patient Services Hub"}
           </h1>
-          <p className="text-[10px] text-slate-400 truncate">
-            {organizationSubtitle || "Operations Portal"}
-          </p>
+          {organizationSubtitle && (
+            <p className="text-[10px] text-slate-400 truncate">
+              {organizationSubtitle}
+            </p>
+          )}
         </div>
       </div>
 
@@ -95,14 +97,14 @@ export function Sidebar({ onOpenInteractionModal }: SidebarProps) {
           className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-md shadow-xs transition"
         >
           <PhoneCall className="w-3.5 h-3.5" />
-          <span>New Interaction</span>
+          <span>Log Interaction</span>
         </button>
       </div>
 
       {/* Navigation Links */}
       <nav className="flex-1 px-2.5 space-y-0.5 overflow-y-auto">
         <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-2 py-1.5">
-          Operations
+          Menu
         </div>
         {navItems.map((item) => {
           const Icon = item.icon;

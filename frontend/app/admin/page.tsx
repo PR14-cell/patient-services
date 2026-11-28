@@ -274,11 +274,11 @@ export default function AdminPage() {
               <div className="flex items-center gap-2">
                 <Settings className="w-4 h-4 text-slate-700" />
                 <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                  Operations Administration
+                  Admin
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                {organizationName || "Patient Services Hub"} • Configure organization branding, client practices, operational teams, users, and daily production quotas.
+                Manage branding, practices, teams, users, and targets.
               </p>
             </div>
 
@@ -333,7 +333,7 @@ export default function AdminPage() {
               }`}
             >
               <Building2 className="w-3.5 h-3.5" />
-              <span>Organization & Branding</span>
+              <span>Branding</span>
             </button>
             <button
               onClick={() => setActiveTab("practices")}
@@ -385,9 +385,9 @@ export default function AdminPage() {
           {activeTab === "organization" && (
             <div className="bg-white rounded-md border border-slate-200 shadow-xs p-5 max-w-2xl">
               <div className="mb-4">
-                <h2 className="text-sm font-semibold text-slate-900">Organization Branding & Identity</h2>
+                <h2 className="text-sm font-semibold text-slate-900">Organization Branding</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Customize the organization display name, operational subtitle, and company logo displayed across all employee dashboards, sidebars, and patient records.
+                  Set your organization name, subtitle, and logo.
                 </p>
               </div>
 
@@ -415,28 +415,22 @@ export default function AdminPage() {
                     required
                     value={orgFormName}
                     onChange={(e) => setOrgFormName(e.target.value)}
-                    placeholder="e.g. Apex Health Partners"
+                    placeholder="e.g. Apex Health"
                     className="w-full px-3 py-2 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                   />
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Displayed in the top-left sidebar header, page titles, and operations headers.
-                  </p>
                 </div>
 
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">
-                    Subtitle / Tagline (Optional)
+                    Subtitle (Optional)
                   </label>
                   <input
                     type="text"
                     value={orgFormSubtitle}
                     onChange={(e) => setOrgFormSubtitle(e.target.value)}
-                    placeholder="e.g. Healthcare Operations & Production Portal"
+                    placeholder="e.g. Patient Operations"
                     className="w-full px-3 py-2 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                   />
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Displayed directly beneath the organization name in navigation bars.
-                  </p>
                 </div>
 
                 {/* Logo Uploader */}
@@ -501,7 +495,7 @@ export default function AdminPage() {
                       disabled={isSavingOrg}
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition"
                     >
-                      {isSavingOrg ? "Saving Branding..." : "Save Branding Settings"}
+                      {isSavingOrg ? "Saving..." : "Save Changes"}
                     </button>
                   ) : (
                     <span className="text-[11px] text-slate-500">

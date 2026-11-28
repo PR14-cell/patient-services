@@ -35,9 +35,9 @@ export function WorkstationLockModal() {
           <div className="w-10 h-10 bg-slate-800 rounded-md flex items-center justify-center mx-auto mb-2.5 border border-slate-700">
             <Lock className="w-5 h-5 text-amber-400" />
           </div>
-          <h2 className="text-sm font-semibold tracking-tight">Workstation locked</h2>
+          <h2 className="text-sm font-semibold tracking-tight">Screen locked</h2>
           <p className="text-xs text-slate-400 mt-1">
-            Session suspended due to inactivity to protect patient health information.
+            Locked due to inactivity. Enter your password to continue.
           </p>
         </div>
 

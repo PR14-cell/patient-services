@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
-import { Building2, AlertCircle, ArrowRight, ShieldCheck } from "lucide-react";
+import { Building2, AlertCircle, ArrowRight } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -53,7 +53,7 @@ export default function LoginPage() {
             {organizationName || "Patient Services Hub"}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5 font-normal">
-            {organizationSubtitle || "Operations hub"}
+            {organizationSubtitle || ""}
           </p>
         </div>
 
@@ -101,7 +101,7 @@ export default function LoginPage() {
               disabled={isSubmitting}
               className="w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-medium rounded-md shadow-sm transition cursor-pointer"
             >
-              <span>{isSubmitting ? "Authenticating..." : "Sign in to operations"}</span>
+              <span>{isSubmitting ? "Signing in..." : "Sign in"}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -112,17 +112,11 @@ export default function LoginPage() {
                 href="/setup"
                 className="text-xs text-blue-600 hover:underline font-medium"
               >
-                First-time setup? Initialize administrator account
+                First-time setup
               </a>
             </div>
           )}
         </form>
-
-        {/* Security Notice Footer */}
-        <div className="px-6 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
-          <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
-          <span>Restricted healthcare operations system • HIPAA compliant</span>
-        </div>
       </div>
     </div>
   );

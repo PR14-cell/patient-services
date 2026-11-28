@@ -102,11 +102,11 @@ export default function FollowUpsPage() {
               <div className="flex items-center gap-2">
                 <Clock className="w-4 h-4 text-slate-700" />
                 <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                  Follow-up & callback queue
+                  Follow-ups
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Prioritized queue of patient callbacks, scheduled appointment verifications, and voicemail follow-ups.
+                Scheduled callbacks and reminders.
               </p>
             </div>
 
@@ -116,7 +116,7 @@ export default function FollowUpsPage() {
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 border border-slate-200 rounded-md hover:bg-slate-50 transition cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-              <span>Refresh queue</span>
+              <span>Refresh</span>
             </button>
           </div>
 
@@ -187,7 +187,7 @@ export default function FollowUpsPage() {
             <div className="divide-y divide-slate-100">
               {filteredList.length === 0 ? (
                 <div className="py-12 text-center text-slate-400 text-xs font-medium">
-                  No follow-up tasks match the current filter in this queue.
+                  No follow-ups in this list.
                 </div>
               ) : (
                 filteredList.map((task) => (
@@ -232,7 +232,7 @@ export default function FollowUpsPage() {
                         className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1.5 transition cursor-pointer"
                       >
                         <PhoneCall className="w-3.5 h-3.5" />
-                        <span>Record callback</span>
+                        <span>Log Interaction</span>
                       </button>
                     </div>
                   </div>

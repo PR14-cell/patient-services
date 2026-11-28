@@ -34,8 +34,12 @@ async def _calculate_metrics_for_scope(
     target_date: date,
     employee_id: Optional[uuid.UUID] = None,
     team_id: Optional[uuid.UUID] = None,
+    end_date: Optional[date] = None,
 ) -> DailyProductionSummary:
     """Calculates server-aggregated metrics: total interactions, unique patients, and production credits."""
+    range_start = target_date
+    range_end = end_date or target_date
+
     # 1. Server-side single aggregation query for interactions and outcomes
     int_agg = select(
         func.count(PatientInteraction.id).label("total"),
@@ -46,7 +50,7 @@ async def _calculate_metrics_for_scope(
         func.sum(case((func.lower(PatientInteraction.call_outcome) == "confirmed", 1), else_=0)).label("appt_confirmed"),
         func.sum(case((func.lower(PatientInteraction.call_outcome) == "cancellation", 1), else_=0)).label("cancellations"),
         func.sum(case((func.lower(PatientInteraction.call_outcome) == "rescheduled", 1), else_=0)).label("rescheduled"),
-    ).where(PatientInteraction.work_date == target_date)
+    ).where(PatientInteraction.work_date.between(range_start, range_end))
 
     if employee_id:
         int_agg = int_agg.where(PatientInteraction.employee_id == employee_id)
@@ -64,7 +68,9 @@ async def _calculate_metrics_for_scope(
     rescheduled = agg_res.rescheduled or 0
 
     # 2. Production credits from production_ledger
-    ledger_stmt = select(func.count(ProductionLedger.id)).where(ProductionLedger.work_date == target_date)
+    ledger_stmt = select(func.count(ProductionLedger.id)).where(
+        ProductionLedger.work_date.between(range_start, range_end)
+    )
     if employee_id:
         ledger_stmt = ledger_stmt.where(ProductionLedger.credited_employee_id == employee_id)
     if team_id:
@@ -128,20 +134,27 @@ async def _calculate_metrics_for_scope(
     )
 
 
-@router.get("/employee/today", response_model=DailyProductionSummary, summary="Get Employee Daily Production")
+@router.get("/employee/today", response_model=DailyProductionSummary, summary="Get Employee Production Metrics")
 async def get_employee_today(
     employee_id: Optional[uuid.UUID] = Query(None),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("production:read:own")),
 ):
     target_emp = employee_id or current_user.id
-    target_date = get_current_work_date()
-    return await _calculate_metrics_for_scope(db, target_date=target_date, employee_id=target_emp)
+    range_start = start_date or get_current_work_date()
+    range_end = end_date or range_start
+    return await _calculate_metrics_for_scope(
+        db, target_date=range_start, employee_id=target_emp, end_date=range_end
+    )
 
 
 @router.get("/management/metrics", response_model=ManagerMetricsResponse, summary="Get Manager Dashboard Metrics")
 async def get_manager_metrics(
     work_date: Optional[date] = Query(None),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
     team_id: Optional[uuid.UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("production:read:team")),
@@ -150,8 +163,12 @@ async def get_manager_metrics(
     High-performance database-aggregated metrics for manager operational dashboard.
     Computes overall summary and individual employee performance breakdown via SQL GROUP BY.
     """
-    target_date = work_date or get_current_work_date()
-    summary = await _calculate_metrics_for_scope(db, target_date=target_date, team_id=team_id)
+    range_start = start_date or work_date or get_current_work_date()
+    range_end = end_date or work_date or range_start
+    target_date = range_end
+    summary = await _calculate_metrics_for_scope(
+        db, target_date=range_start, team_id=team_id, end_date=range_end
+    )
 
     # 1. Aggregated interactions per employee in a single SQL query
     emp_agg = (
@@ -170,7 +187,7 @@ async def get_manager_metrics(
             PatientInteraction,
             and_(
                 PatientInteraction.employee_id == User.id,
-                PatientInteraction.work_date == target_date,
+                PatientInteraction.work_date.between(range_start, range_end),
             ),
         )
         .where(User.is_active.is_(True))
@@ -186,7 +203,7 @@ async def get_manager_metrics(
             ProductionLedger.credited_employee_id,
             func.count(ProductionLedger.id).label("credits"),
         )
-        .where(ProductionLedger.work_date == target_date)
+        .where(ProductionLedger.work_date.between(range_start, range_end))
         .group_by(ProductionLedger.credited_employee_id)
     )
     ledger_rows = dict((await db.execute(ledger_emp)).all())
