@@ -1,0 +1,57 @@
+import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+
+const BACKEND_URL = process.env.INTERNAL_API_URL || "http://127.0.0.1:8000";
+
+export async function GET(req: NextRequest) {
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/v1/organization`, {
+      headers: {
+        cookie: req.headers.get("cookie") || "",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      cache: "no-store",
+    });
+    const data = await res.json();
+    return NextResponse.json(data, { status: res.status });
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: "Failed to fetch organization branding", details: err?.message },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json();
+
+    const res = await fetch(`${BACKEND_URL}/api/v1/organization`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: req.headers.get("cookie") || "",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify(body),
+    });
+
+    const data = await res.json();
+
+    if (res.ok) {
+      revalidatePath("/", "layout");
+      revalidatePath("/admin");
+      revalidatePath("/management/dashboard");
+      revalidatePath("/employee/dashboard");
+      revalidatePath("/patients");
+      revalidatePath("/follow-ups");
+    }
+
+    return NextResponse.json(data, { status: res.status });
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: "Failed to update organization branding", details: err?.message },
+      { status: 500 }
+    );
+  }
+}

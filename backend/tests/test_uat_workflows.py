@@ -27,14 +27,14 @@ async def test_full_uat_workflow_suite(client: AsyncClient, db_session: AsyncSes
     5. Disaggregated production metrics verification.
     """
     # 1. Setup Organization & Practice
-    org = Organization(name="The Billing Tree", is_active=True)
+    org = Organization(name="Patient Services Hub", is_active=True)
     db_session.add(org)
     await db_session.flush()
 
     practice = Practice(
         organization_id=org.id,
-        name="Billing Tree Clinic East",
-        practice_code="BT-EAST-01",
+        name="Metro Health Clinic East",
+        practice_code="METRO-01",
         time_zone="America/New_York",
         is_active=True,
     )

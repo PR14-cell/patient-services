@@ -107,37 +107,64 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
             existing_role.permissions = list(perm_objs)
     await db.flush()
 
-    # 3. Seed Default Organization (The Billing Tree)
+    # 3. Seed Default Organization
     org_stmt = select(Organization).limit(1)
     org = (await db.execute(org_stmt)).scalar_one_or_none()
     if not org:
         org = Organization(
-            name="The Billing Tree",
+            name="Patient Services Hub",
+            subtitle="Healthcare Operations & Production Portal",
             address="100 Enterprise Way",
             city="Phoenix",
             state="AZ",
             zip_code="85001",
             phone="800-555-0199",
-            email="operations@thebillingtree.example",
+            email="operations@patientserviceshub.example",
         )
         db.add(org)
         await db.flush()
+    elif org.name == "The Billing Tree":
+        org.name = "Patient Services Hub"
+        org.subtitle = "Healthcare Operations & Production Portal"
+        await db.flush()
 
-    # 4. Seed Default Practice
-    practice_stmt = select(Practice).where(Practice.practice_code == "TBT-MAIN")
+    # 4. Seed Organization Settings
+    from app.models.organization import OrganizationSettings
+    settings_stmt = select(OrganizationSettings).limit(1)
+    org_settings = (await db.execute(settings_stmt)).scalar_one_or_none()
+    if not org_settings:
+        org_settings = OrganizationSettings(
+            organization_id=org.id,
+            organization_name=org.name or "Patient Services Hub",
+            organization_subtitle=org.subtitle or "Healthcare Operations & Production Portal",
+            logo_url=None,
+        )
+        db.add(org_settings)
+        await db.flush()
+    elif org_settings.organization_name == "The Billing Tree":
+        org_settings.organization_name = "Patient Services Hub"
+        org_settings.organization_subtitle = "Healthcare Operations & Production Portal"
+        await db.flush()
+
+    # 5. Seed Default Practice
+    practice_stmt = select(Practice).where(Practice.organization_id == org.id).limit(1)
     practice = (await db.execute(practice_stmt)).scalar_one_or_none()
     if not practice:
         practice = Practice(
             organization_id=org.id,
-            name="The Billing Tree - Primary Clinic Network",
-            practice_code="TBT-MAIN",
+            name="Main Medical Center",
+            practice_code="MAIN-MED",
             phone="800-555-0100",
-            email="clinic@thebillingtree.example",
+            email="clinic@patientserviceshub.example",
             city="Phoenix",
             state="AZ",
             time_zone="America/New_York",
         )
         db.add(practice)
+        await db.flush()
+    elif "The Billing Tree" in practice.name or practice.practice_code == "TBT-MAIN":
+        practice.name = "Main Medical Center"
+        practice.practice_code = "MAIN-MED"
         await db.flush()
 
     await db.commit()

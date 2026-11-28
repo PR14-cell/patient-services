@@ -4,15 +4,13 @@ import React, { useState, useEffect } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient, resolveApiUrl } from "@/lib/api";
+import { useOrganization } from "@/features/organization/OrganizationContext";
 import {
   FileSpreadsheet,
   Download,
-  Calendar,
-  Filter,
   CheckCircle2,
   FileCheck,
-  Building2,
-  Users,
+  AlertCircle,
 } from "lucide-react";
 
 interface Practice {
@@ -27,15 +25,23 @@ interface Team {
 }
 
 export default function ReportsPage() {
-  const today = new Date().toISOString().split("T")[0];
-  const [startDate, setStartDate] = useState(today);
-  const [endDate, setEndDate] = useState(today);
+  const { currentWorkDate } = useOrganization();
+  const [startDate, setStartDate] = useState(currentWorkDate);
+  const [endDate, setEndDate] = useState(currentWorkDate);
   const [selectedPracticeId, setSelectedPracticeId] = useState("");
   const [selectedTeamId, setSelectedTeamId] = useState("");
   const [practices, setPractices] = useState<Practice[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [isExportingInteractions, setIsExportingInteractions] = useState(false);
   const [isExportingProduction, setIsExportingProduction] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (currentWorkDate) {
+      setStartDate(currentWorkDate);
+      setEndDate(currentWorkDate);
+    }
+  }, [currentWorkDate]);
 
   useEffect(() => {
     apiClient.get<Practice[]>("/practices").then(setPractices).catch(() => {});
@@ -43,6 +49,7 @@ export default function ReportsPage() {
   }, []);
 
   const handleDownload = async (type: "interactions" | "production") => {
+    setExportError(null);
     if (type === "interactions") setIsExportingInteractions(true);
     else setIsExportingProduction(true);
 
@@ -50,7 +57,7 @@ export default function ReportsPage() {
       const params = new URLSearchParams();
       if (startDate) params.append("start_date", startDate);
       if (endDate) params.append("end_date", endDate);
-      if (selectedPracticeId && type === "interactions") params.append("practice_id", selectedPracticeId);
+      if (selectedPracticeId) params.append("practice_id", selectedPracticeId);
       if (selectedTeamId) params.append("team_id", selectedTeamId);
 
       const endpoint = type === "interactions"
@@ -81,7 +88,7 @@ export default function ReportsPage() {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(downloadUrl);
     } catch (err: any) {
-      alert(err?.message || "Failed to download Excel report.");
+      setExportError(err?.message || "Failed to download Excel report.");
     } finally {
       if (type === "interactions") setIsExportingInteractions(false);
       else setIsExportingProduction(false);
@@ -91,14 +98,14 @@ export default function ReportsPage() {
   return (
     <ProtectedRoute>
       <AppShell>
-        <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="space-y-4 max-w-7xl mx-auto">
           {/* Header */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="bg-white p-4 rounded-md border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-                <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                  Operations Reports & Excel Exports
+                <FileSpreadsheet className="w-4 h-4 text-slate-700" />
+                <h1 className="text-base font-semibold tracking-tight text-slate-900">
+                  Operations reports & Excel exports
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -108,46 +115,52 @@ export default function ReportsPage() {
           </div>
 
           {/* Export Filter Controls */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-              Report Parameters & Scope
+          {exportError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{exportError}</span>
+            </div>
+          )}
+          <div className="bg-white p-4 rounded-md border border-slate-200 shadow-sm space-y-3">
+            <h2 className="text-xs font-semibold text-slate-900">
+              Report parameters & scope
             </h2>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Start Work Date
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Start work date
                 </label>
                 <input
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  End Work Date
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  End work date
                 </label>
                 <input
                   type="date"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Practice / Facility
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Practice / facility
                 </label>
                 <select
                   value={selectedPracticeId}
                   onChange={(e) => setSelectedPracticeId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 bg-white"
                 >
-                  <option value="">All Practices</option>
+                  <option value="">All practices</option>
                   {practices.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.practice_code})
@@ -157,15 +170,15 @@ export default function ReportsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   Team
                 </label>
                 <select
                   value={selectedTeamId}
                   onChange={(e) => setSelectedTeamId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 bg-white"
                 >
-                  <option value="">All Teams</option>
+                  <option value="">All teams</option>
                   {teams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
@@ -177,32 +190,32 @@ export default function ReportsPage() {
           </div>
 
           {/* DUAL EXCEL EXPORT CARDS */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             
             {/* Card 1: Full Interaction History */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col justify-between space-y-4 hover:border-blue-400 transition">
+            <div className="bg-white rounded-md border border-slate-200 shadow-sm p-4 flex flex-col justify-between space-y-4 hover:border-slate-400 transition">
               <div>
-                <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center mb-3">
-                  <FileSpreadsheet className="w-5 h-5" />
+                <div className="w-8 h-8 rounded-md bg-slate-100 text-slate-800 flex items-center justify-center mb-2.5 border border-slate-200">
+                  <FileSpreadsheet className="w-4 h-4" />
                 </div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Full Interaction History Export
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Full interaction history export
                 </h3>
                 <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                   Complete operational audit log of every call attempt, voicemail, confirmation, callback, and rescheduled appointment. Contains all patient touches regardless of deduplication status.
                 </p>
 
-                <div className="mt-4 space-y-1.5 text-[11px] text-slate-600">
+                <div className="mt-3 space-y-1.5 text-xs text-slate-600">
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                     <span>Includes outbound attempt sequencing & call sources</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                     <span>Includes employee username, timestamps & detailed notes</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                     <span>Indicates credit status (1.00 vs 0.00 with explanation)</span>
                   </div>
                 </div>
@@ -211,37 +224,37 @@ export default function ReportsPage() {
               <button
                 onClick={() => handleDownload("interactions")}
                 disabled={isExportingInteractions}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold shadow-xs transition"
+                className="w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                <span>{isExportingInteractions ? "Generating..." : "Download Interaction History (.xlsx)"}</span>
+                <Download className="w-3.5 h-3.5" />
+                <span>{isExportingInteractions ? "Generating..." : "Download interaction history (.xlsx)"}</span>
               </button>
             </div>
 
             {/* Card 2: Qualifying Daily Production */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col justify-between space-y-4 hover:border-emerald-400 transition ring-1 ring-emerald-500/20 bg-gradient-to-br from-white to-emerald-50/20">
+            <div className="bg-white rounded-md border border-slate-200 shadow-sm p-4 flex flex-col justify-between space-y-4 hover:border-slate-400 transition">
               <div>
-                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center mb-3">
-                  <FileCheck className="w-5 h-5" />
+                <div className="w-8 h-8 rounded-md bg-slate-100 text-slate-800 flex items-center justify-center mb-2.5 border border-slate-200">
+                  <FileCheck className="w-4 h-4" />
                 </div>
-                <h3 className="text-base font-bold text-emerald-950">
-                  Qualifying Daily Production Export
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Qualifying daily production export
                 </h3>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                   Official deduplicated production ledger. Contains exclusively the qualifying records that earned 1.00 production credit under the business rule (1 credit per patient per work date).
                 </p>
 
-                <div className="mt-4 space-y-1.5 text-[11px] text-emerald-800">
+                <div className="mt-3 space-y-1.5 text-xs text-slate-600">
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                     <span>Deduplicated by organization_id + patient_id + work_date</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                     <span>Formatted for operations management & incentive calculation</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                     <span>Includes originating touch ID and employee code</span>
                   </div>
                 </div>
@@ -250,10 +263,10 @@ export default function ReportsPage() {
               <button
                 onClick={() => handleDownload("production")}
                 disabled={isExportingProduction}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold shadow-xs transition"
+                className="w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                <span>{isExportingProduction ? "Generating..." : "Download Qualifying Production (.xlsx)"}</span>
+                <Download className="w-3.5 h-3.5" />
+                <span>{isExportingProduction ? "Generating..." : "Download qualifying production (.xlsx)"}</span>
               </button>
             </div>
 

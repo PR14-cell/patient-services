@@ -9,18 +9,15 @@ import {
   Users,
   Search,
   PhoneCall,
-  Calendar,
-  Clock,
   Eye,
   X,
   Plus,
-  RefreshCw,
-  FileText,
 } from "lucide-react";
 
 interface Patient {
   id: string;
   practice_id: string;
+  practice_name?: string;
   full_name: string;
   phone_number: string;
   email?: string;
@@ -67,7 +64,7 @@ export default function PatientsPage() {
     try {
       const endpoint = query ? `/patients?q=${encodeURIComponent(query)}` : "/patients";
       const data = await apiClient.get<Patient[]>(endpoint);
-      setPatients(data);
+      setPatients(data || []);
     } catch {
       setPatients([]);
     } finally {
@@ -75,28 +72,48 @@ export default function PatientsPage() {
     }
   }, []);
 
-  useEffect(() => {
-    loadPatients();
-  }, [loadPatients]);
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    loadPatients(searchTerm);
-  };
-
-  const handleOpenPatientHistory = async (patient: Patient) => {
+  const handleOpenPatientHistory = useCallback(async (patient: Patient) => {
     setSelectedPatient(patient);
     setIsHistoryLoading(true);
     try {
       const history = await apiClient.get<InteractionHistoryItem[]>(
         `/interactions/patient/${patient.id}`
       );
-      setPatientHistory(history);
+      setPatientHistory(history || []);
     } catch {
       setPatientHistory([]);
     } finally {
       setIsHistoryLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadPatients(searchTerm);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [loadPatients, searchTerm]);
+
+  useEffect(() => {
+    // Auto-refresh when new patient or interaction is recorded
+    const handleRefresh = () => {
+      loadPatients(searchTerm);
+      if (selectedPatient) {
+        handleOpenPatientHistory(selectedPatient);
+      }
+    };
+
+    window.addEventListener("patient_created", handleRefresh);
+    window.addEventListener("interaction_logged", handleRefresh);
+    return () => {
+      window.removeEventListener("patient_created", handleRefresh);
+      window.removeEventListener("interaction_logged", handleRefresh);
+    };
+  }, [loadPatients, searchTerm, selectedPatient, handleOpenPatientHistory]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    loadPatients(searchTerm);
   };
 
   const handleStartInteraction = (patientId: string) => {
@@ -107,13 +124,13 @@ export default function PatientsPage() {
   return (
     <ProtectedRoute>
       <AppShell>
-        <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="space-y-5 max-w-7xl mx-auto">
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
             <div>
               <div className="flex items-center gap-2">
-                <Users className="w-5 h-5 text-teal-600" />
-                <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                <Users className="w-4 h-4 text-slate-700" />
+                <h1 className="text-base font-semibold tracking-tight text-slate-900">
                   Patient Directory & Interaction History
                 </h1>
               </div>
@@ -127,29 +144,29 @@ export default function PatientsPage() {
                 setTargetPatientId(undefined);
                 setInteractionModalOpen(true);
               }}
-              className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs transition"
             >
-              <Plus className="w-4 h-4" />
-              <span>New Patient / Call</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Patient / Interaction</span>
             </button>
           </div>
 
           {/* Search bar */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <form onSubmit={handleSearchSubmit} className="flex items-center gap-3">
+          <div className="bg-white p-3 rounded-md border border-slate-200 shadow-xs">
+            <form onSubmit={handleSearchSubmit} className="flex items-center gap-2.5">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
                   placeholder="Search by patient name, phone number, or account number..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-normal text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 transition"
                 />
               </div>
               <button
                 type="submit"
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs transition"
+                className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs transition"
               >
                 Search
               </button>
@@ -157,58 +174,60 @@ export default function PatientsPage() {
           </div>
 
           {/* Patients Table */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-100/60 text-slate-600 font-semibold uppercase tracking-wider text-[10px] border-b border-slate-200">
-                    <th className="py-3 px-4">Patient Name</th>
-                    <th className="py-3 px-4">Account Number</th>
-                    <th className="py-3 px-4">Phone Number</th>
-                    <th className="py-3 px-4">Email</th>
-                    <th className="py-3 px-4">Created Date</th>
-                    <th className="py-3 px-4 text-center">Actions</th>
+                  <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
+                    <th className="py-2.5 px-3">Patient Name</th>
+                    <th className="py-2.5 px-3">Account Number</th>
+                    <th className="py-2.5 px-3">Phone Number</th>
+                    <th className="py-2.5 px-3">Facility</th>
+                    <th className="py-2.5 px-3">Email</th>
+                    <th className="py-2.5 px-3">Created Date</th>
+                    <th className="py-2.5 px-3 text-center">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
+                <tbody className="divide-y divide-slate-100 text-slate-800">
                   {isLoading ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400">
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
                         Loading patients...
                       </td>
                     </tr>
                   ) : patients.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400">
-                        No patient records found. Use the search or click &quot;New Patient / Call&quot; above.
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        No patient records found. Use the search or click &quot;New Patient / Interaction&quot; above.
                       </td>
                     </tr>
                   ) : (
                     patients.map((pat) => (
-                      <tr key={pat.id} className="hover:bg-slate-50/80 transition">
-                        <td className="py-3 px-4 font-semibold text-slate-900">
+                      <tr key={pat.id} className="hover:bg-slate-50 transition">
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">
                           {pat.full_name}
                         </td>
-                        <td className="py-3 px-4 font-mono text-slate-600">
+                        <td className="py-2.5 px-3 font-mono text-slate-600">
                           {pat.account_number_masked || "—"}
                         </td>
-                        <td className="py-3 px-4 font-mono">{pat.phone_number}</td>
-                        <td className="py-3 px-4 text-slate-500">{pat.email || "—"}</td>
-                        <td className="py-3 px-4 text-slate-500">
-                          {new Date(pat.created_at).toLocaleDateString()}
+                        <td className="py-2.5 px-3 font-mono tabular-nums">{pat.phone_number}</td>
+                        <td className="py-2.5 px-3 text-slate-600">{pat.practice_name || "—"}</td>
+                        <td className="py-2.5 px-3 text-slate-500">{pat.email || "—"}</td>
+                        <td className="py-2.5 px-3 text-slate-500 font-mono tabular-nums">
+                          {pat.created_at ? pat.created_at.split("T")[0] : "—"}
                         </td>
-                        <td className="py-3 px-4 text-center">
-                          <div className="inline-flex items-center gap-2">
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               onClick={() => handleOpenPatientHistory(pat)}
-                              className="px-2.5 py-1 border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 transition"
+                              className="px-2 py-1 border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 transition"
                             >
-                              <Eye className="w-3.5 h-3.5 text-slate-500" />
+                              <Eye className="w-3 h-3 text-slate-500" />
                               <span>History</span>
                             </button>
                             <button
                               onClick={() => handleStartInteraction(pat.id)}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-semibold inline-flex items-center gap-1 transition shadow-xs"
+                              className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-medium inline-flex items-center gap-1 transition shadow-xs"
                             >
                               <PhoneCall className="w-3 h-3" />
                               <span>Touch</span>
@@ -224,70 +243,70 @@ export default function PatientsPage() {
           </div>
         </div>
 
-        {/* PATIENT INTERACTION HISTORY MODAL / DRAWER */}
+        {/* PATIENT INTERACTION HISTORY MODAL */}
         {selectedPatient && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 overflow-y-auto">
-            <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-150">
-              <div className="bg-slate-900 px-6 py-4 flex items-center justify-between text-white border-b border-slate-800">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
+            <div className="w-full max-w-2xl bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden my-6">
+              <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white border-b border-slate-800">
                 <div>
-                  <h3 className="text-base font-bold">
-                    Patient History: {selectedPatient.full_name}
+                  <h3 className="text-xs font-semibold">
+                    Interaction History: {selectedPatient.full_name}
                   </h3>
-                  <p className="text-xs text-slate-400">
-                    Phone: {selectedPatient.phone_number} • Account: {selectedPatient.account_number_masked || "None"}
+                  <p className="text-[11px] text-slate-400 font-mono tabular-nums">
+                    Phone: {selectedPatient.phone_number} {selectedPatient.account_number_masked && `• Account: ${selectedPatient.account_number_masked}`}
                   </p>
                 </div>
                 <button
                   onClick={() => setSelectedPatient(null)}
-                  className="w-8 h-8 rounded-lg hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
+                  className="w-7 h-7 rounded-md hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="p-6 max-h-[500px] overflow-y-auto divide-y divide-slate-100">
+              <div className="p-4 max-h-[460px] overflow-y-auto divide-y divide-slate-100">
                 {isHistoryLoading ? (
-                  <div className="py-12 text-center text-slate-500 text-xs">
-                    Loading interaction timeline...
+                  <div className="py-10 text-center text-slate-500 text-xs">
+                    Loading interaction history...
                   </div>
                 ) : patientHistory.length === 0 ? (
-                  <div className="py-12 text-center text-slate-400 text-xs">
-                    No recorded interactions yet for this patient.
+                  <div className="py-10 text-center text-slate-400 text-xs">
+                    No recorded interactions for this patient.
                   </div>
                 ) : (
                   patientHistory.map((item) => (
-                    <div key={item.id} className="py-3.5 space-y-1.5">
+                    <div key={item.id} className="py-2.5 space-y-1">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-900">
-                            {item.work_date} • {item.call_direction} (Attempt #{item.attempt_number})
-                          </span>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          <span className={`text-[10px] font-medium px-1.5 py-0.2 rounded border ${
                             item.is_production_credited
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-slate-100 text-slate-600"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
                           }`}>
                             Credit: {item.credit_value}
                           </span>
+                          <span className="text-xs font-semibold text-slate-900">
+                            Attempt #{item.attempt_number} • {item.call_direction}
+                          </span>
+                          <span className="text-xs text-slate-500 font-mono tabular-nums">
+                            ({item.work_date})
+                          </span>
                         </div>
-                        <span className="text-[10px] text-slate-500">
-                          By: {item.employee_name || "Employee"} • {new Date(item.interaction_timestamp).toLocaleTimeString()}
+                        <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                          {new Date(item.interaction_timestamp).toLocaleTimeString()}
                         </span>
                       </div>
 
-                      <div className="text-xs font-semibold text-blue-800">
-                        Outcome: {item.call_outcome}
-                        {item.call_source && (
-                          <span className="text-slate-500 font-normal"> • Source: {item.call_source}</span>
-                        )}
+                      <div className="text-xs font-medium text-blue-700">
+                        Outcome: {item.call_outcome} {item.employee_name && `• Recorded by: ${item.employee_name}`}
                       </div>
 
-                      <p className="text-xs text-slate-700 italic bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+                      <p className="text-xs text-slate-600 italic bg-slate-50 p-2 rounded border border-slate-200">
                         &quot;{item.notes}&quot;
                       </p>
 
                       {!item.is_production_credited && item.credit_reason && (
-                        <div className="text-[11px] text-amber-700 bg-amber-50 p-1.5 rounded border border-amber-200">
+                        <div className="text-[11px] text-amber-800 bg-amber-50 p-1.5 rounded border border-amber-200">
                           Non-Credit Reason: {item.credit_reason}
                         </div>
                       )}
@@ -296,21 +315,10 @@ export default function PatientsPage() {
                 )}
               </div>
 
-              <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
-                <button
-                  onClick={() => {
-                    const patId = selectedPatient.id;
-                    setSelectedPatient(null);
-                    handleStartInteraction(patId);
-                  }}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5"
-                >
-                  <PhoneCall className="w-3.5 h-3.5" />
-                  <span>Log New Touch on this Patient</span>
-                </button>
+              <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end">
                 <button
                   onClick={() => setSelectedPatient(null)}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg"
+                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-md shadow-xs"
                 >
                   Close
                 </button>

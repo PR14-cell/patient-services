@@ -16,6 +16,7 @@ from app.services.export_service import (
     generate_daily_production_excel,
     generate_interaction_history_excel,
 )
+from app.services.interaction_service import get_current_work_date
 
 router = APIRouter(prefix="/reports", tags=["Reports & Excel Exports"])
 
@@ -25,6 +26,8 @@ async def export_interaction_history(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     employee_id: Optional[uuid.UUID] = Query(None),
+    practice_id: Optional[uuid.UUID] = Query(None),
+    team_id: Optional[uuid.UUID] = Query(None),
     call_direction: Optional[str] = Query(None),
     call_outcome: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
@@ -45,6 +48,10 @@ async def export_interaction_history(
         stmt = stmt.where(PatientInteraction.work_date <= end_date)
     if employee_id:
         stmt = stmt.where(PatientInteraction.employee_id == employee_id)
+    if practice_id:
+        stmt = stmt.where(PatientInteraction.practice_id == practice_id)
+    if team_id:
+        stmt = stmt.join(User, PatientInteraction.employee_id == User.id).where(User.team_id == team_id)
     if call_direction:
         stmt = stmt.where(PatientInteraction.call_direction == call_direction)
     if call_outcome:
@@ -53,7 +60,7 @@ async def export_interaction_history(
     interactions = (await db.execute(stmt)).scalars().all()
     excel_stream = generate_interaction_history_excel(interactions)
 
-    filename = f"interaction_history_{date.today().strftime('%Y%m%d')}.xlsx"
+    filename = f"interaction_history_{get_current_work_date().strftime('%Y%m%d')}.xlsx"
     return Response(
         content=excel_stream.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -66,6 +73,8 @@ async def export_daily_production(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     employee_id: Optional[uuid.UUID] = Query(None),
+    practice_id: Optional[uuid.UUID] = Query(None),
+    team_id: Optional[uuid.UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("reports:export")),
 ):
@@ -85,11 +94,15 @@ async def export_daily_production(
         stmt = stmt.where(ProductionLedger.work_date <= end_date)
     if employee_id:
         stmt = stmt.where(ProductionLedger.credited_employee_id == employee_id)
+    if practice_id:
+        stmt = stmt.where(ProductionLedger.practice_id == practice_id)
+    if team_id:
+        stmt = stmt.join(User, ProductionLedger.credited_employee_id == User.id).where(User.team_id == team_id)
 
     ledgers = (await db.execute(stmt)).scalars().all()
     excel_stream = generate_daily_production_excel(ledgers)
 
-    filename = f"daily_production_{date.today().strftime('%Y%m%d')}.xlsx"
+    filename = f"daily_production_{get_current_work_date().strftime('%Y%m%d')}.xlsx"
     return Response(
         content=excel_stream.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

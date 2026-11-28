@@ -5,6 +5,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
 import { useAuth } from "@/features/auth/AuthContext";
+import { useOrganization } from "@/features/organization/OrganizationContext";
 import { InteractionModal } from "@/components/interactions/InteractionModal";
 import {
   PhoneCall,
@@ -71,11 +72,14 @@ interface InteractionItem {
 
 export default function EmployeeDashboardPage() {
   const { user } = useAuth();
+  const { organizationName, currentWorkDate } = useOrganization();
+
   const [metrics, setMetrics] = useState<EmployeeMetrics | null>(null);
   const [queue, setQueue] = useState<FollowUpQueue | null>(null);
   const [recentInteractions, setRecentInteractions] = useState<InteractionItem[]>([]);
   const [activeQueueTab, setActiveQueueTab] = useState<"due_today" | "overdue" | "upcoming">("due_today");
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Modal orchestration for working queue tasks
   const [workModalOpen, setWorkModalOpen] = useState(false);
@@ -84,17 +88,18 @@ export default function EmployeeDashboardPage() {
 
   const loadDashboardData = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const [metricsData, queueData, historyData] = await Promise.all([
         apiClient.get<EmployeeMetrics>("/production/employee/today"),
         apiClient.get<FollowUpQueue>("/follow-ups/queue"),
-        apiClient.get<InteractionItem[]>("/interactions/my/today"),
+        apiClient.get<InteractionItem[]>("/interactions/today"),
       ]);
       setMetrics(metricsData);
       setQueue(queueData);
-      setRecentInteractions(historyData);
-    } catch {
-      // Fallback
+      setRecentInteractions(historyData || []);
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load today's workspace metrics.");
     } finally {
       setIsLoading(false);
     }
@@ -102,6 +107,18 @@ export default function EmployeeDashboardPage() {
 
   useEffect(() => {
     loadDashboardData();
+
+    // Auto-refresh when operations events trigger
+    const handleRefresh = () => {
+      loadDashboardData();
+    };
+
+    window.addEventListener("interaction_logged", handleRefresh);
+    window.addEventListener("patient_created", handleRefresh);
+    return () => {
+      window.removeEventListener("interaction_logged", handleRefresh);
+      window.removeEventListener("patient_created", handleRefresh);
+    };
   }, [loadDashboardData]);
 
   const handleWorkTask = (task: FollowUpTask) => {
@@ -117,22 +134,22 @@ export default function EmployeeDashboardPage() {
   return (
     <ProtectedRoute>
       <AppShell>
-        <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="space-y-5 max-w-7xl mx-auto">
           {/* Top Banner: Greeting & Quick Refresh */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              <h1 className="text-base font-semibold tracking-tight text-slate-900">
                 Welcome back, {user?.full_name}
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                Here is your production pacing and prioritized follow-up queue for today ({metrics?.work_date || "Today"}).
+                {organizationName || "Patient Services Hub"} • Production pacing and follow-up queue for today (<span className="font-mono tabular-nums">{currentWorkDate}</span>).
               </p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
               <button
                 onClick={loadDashboardData}
                 disabled={isLoading}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-50 transition"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md hover:bg-slate-50 transition"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
                 <span>Refresh Feed</span>
@@ -141,119 +158,127 @@ export default function EmployeeDashboardPage() {
           </div>
 
           {/* DISAGGREGATED METRICS GRID */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {loadError && (
+            <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md flex items-center justify-between">
+              <span>{loadError}</span>
+              <button onClick={loadDashboardData} className="font-semibold underline ml-3">
+                Retry
+              </button>
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {/* Total Interactions */}
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-slate-300 transition">
+            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <span className="text-xs font-medium text-slate-600">
                   Total Interactions
                 </span>
-                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                  <PhoneCall className="w-4 h-4" />
+                <div className="w-7 h-7 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <PhoneCall className="w-3.5 h-3.5" />
                 </div>
               </div>
-              <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+              <div className="mt-1 text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums">
                 {metrics?.total_interactions ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-[11px] text-slate-500 mt-0.5">
                 All patient calls & touches logged
               </p>
             </div>
 
             {/* Unique Patients Worked */}
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-slate-300 transition">
+            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Unique Patients
+                <span className="text-xs font-medium text-slate-600">
+                  Unique Patients Serviced
                 </span>
-                <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center">
-                  <Users className="w-4 h-4" />
+                <div className="w-7 h-7 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center">
+                  <Users className="w-3.5 h-3.5" />
                 </div>
               </div>
-              <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+              <div className="mt-1 text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums">
                 {metrics?.unique_patients_worked ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Distinct patients serviced today
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Distinct patients reached today
               </p>
             </div>
 
             {/* Production Credits Earned */}
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-emerald-300 transition ring-1 ring-emerald-500/20 bg-gradient-to-br from-white to-emerald-50/20">
+            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
-                  Production Credits
+                <span className="text-xs font-medium text-slate-600">
+                  Credited Production
                 </span>
-                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <Award className="w-4 h-4" />
+                <div className="w-7 h-7 rounded-md bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <Award className="w-3.5 h-3.5" />
                 </div>
               </div>
-              <div className="mt-2 text-2xl font-black tracking-tight text-emerald-700">
+              <div className="mt-1 text-2xl font-bold tracking-tight text-blue-600 font-mono tabular-nums">
                 {metrics?.patient_level_production_credits ?? 0}
               </div>
-              <p className="text-[11px] text-emerald-700/80 mt-1">
+              <p className="text-[11px] text-slate-500 mt-0.5">
                 Max 1 credit / patient / work date
               </p>
             </div>
 
             {/* Non-Creditable Additional Touches */}
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-slate-300 transition">
+            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Non-Credited Touches
+                <span className="text-xs font-medium text-slate-600">
+                  Duplicate Same-Day Touches
                 </span>
-                <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
-                  <AlertTriangle className="w-4 h-4 text-slate-500" />
+                <div className="w-7 h-7 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center">
+                  <AlertTriangle className="w-3.5 h-3.5 text-slate-500" />
                 </div>
               </div>
-              <div className="mt-2 text-2xl font-bold tracking-tight text-slate-700">
+              <div className="mt-1 text-2xl font-bold tracking-tight text-slate-600 font-mono tabular-nums">
                 {metrics?.non_creditable_additional_interactions ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-[11px] text-slate-500 mt-0.5">
                 Same-day secondary patient touches
               </p>
             </div>
           </div>
 
           {/* TARGET ATTAINMENT BAR */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+          <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-2">
               <div className="flex items-center gap-2">
-                <Target className="w-4 h-4 text-emerald-600" />
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                  Daily Production Goal
+                <Target className="w-3.5 h-3.5 text-blue-600" />
+                <span className="text-xs font-semibold text-slate-800">
+                  Daily Production Target
                 </span>
               </div>
-              <div className="text-xs font-semibold text-slate-700">
-                <span className="text-emerald-700 font-bold">{creditsEarned}</span> / {targetValue} credits ({attainmentPercent}%)
+              <div className="text-xs font-medium text-slate-700 font-mono tabular-nums">
+                <span className="text-blue-600 font-bold">{creditsEarned}</span> / {targetValue} credits ({attainmentPercent}%)
               </div>
             </div>
-            <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden p-0.5 border border-slate-200">
+            <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200">
               <div
-                className="bg-gradient-to-r from-emerald-500 to-teal-500 h-2 rounded-full transition-all duration-500"
+                className="bg-blue-600 h-full rounded-full transition-all duration-500"
                 style={{ width: `${attainmentPercent}%` }}
               />
             </div>
           </div>
 
           {/* TWO COLUMN SECTION: PRIORITIZED FOLLOW-UP QUEUE & TODAY'S ACTIVITY */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             
             {/* LEFT: PRIORITIZED WORK QUEUE */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-              <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+              <div className="p-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-slate-700" />
-                  <h2 className="text-sm font-bold text-slate-900">Prioritized Follow-up Queue</h2>
+                  <Clock className="w-3.5 h-3.5 text-slate-700" />
+                  <h2 className="text-xs font-semibold text-slate-900">Prioritized Follow-up Queue</h2>
                 </div>
                 
                 {/* Tabs */}
-                <div className="flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl text-xs font-semibold">
+                <div className="flex items-center gap-1 bg-slate-200/60 p-0.5 rounded-md text-[11px] font-medium">
                   <button
                     onClick={() => setActiveQueueTab("due_today")}
-                    className={`px-3 py-1 rounded-lg transition ${
+                    className={`px-2.5 py-1 rounded transition ${
                       activeQueueTab === "due_today"
-                        ? "bg-white text-slate-900 shadow-xs"
+                        ? "bg-white text-slate-900 shadow-xs font-semibold"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -261,9 +286,9 @@ export default function EmployeeDashboardPage() {
                   </button>
                   <button
                     onClick={() => setActiveQueueTab("overdue")}
-                    className={`px-3 py-1 rounded-lg transition ${
+                    className={`px-2.5 py-1 rounded transition ${
                       activeQueueTab === "overdue"
-                        ? "bg-red-600 text-white shadow-xs"
+                        ? "bg-red-600 text-white shadow-xs font-semibold"
                         : "text-red-600 hover:text-red-700"
                     }`}
                   >
@@ -271,9 +296,9 @@ export default function EmployeeDashboardPage() {
                   </button>
                   <button
                     onClick={() => setActiveQueueTab("upcoming")}
-                    className={`px-3 py-1 rounded-lg transition ${
+                    className={`px-2.5 py-1 rounded transition ${
                       activeQueueTab === "upcoming"
-                        ? "bg-white text-slate-900 shadow-xs"
+                        ? "bg-white text-slate-900 shadow-xs font-semibold"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -283,40 +308,40 @@ export default function EmployeeDashboardPage() {
               </div>
 
               {/* Queue Items */}
-              <div className="p-4 divide-y divide-slate-100 flex-1 max-h-[460px] overflow-y-auto">
+              <div className="p-3 divide-y divide-slate-100 flex-1 max-h-[440px] overflow-y-auto">
                 {(() => {
                   const currentItems = queue ? queue[activeQueueTab] : [];
                   if (!currentItems || currentItems.length === 0) {
                     return (
-                      <div className="py-12 text-center text-slate-400 text-xs font-medium">
+                      <div className="py-10 text-center text-slate-400 text-xs">
                         No tasks in the {activeQueueTab.replace("_", " ")} queue.
                       </div>
                     );
                   }
 
                   return currentItems.map((task) => (
-                    <div key={task.id} className="py-3 flex items-start justify-between gap-3 group">
+                    <div key={task.id} className="py-2.5 flex items-start justify-between gap-2.5">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-900">{task.patient_name}</span>
+                          <span className="text-xs font-semibold text-slate-900">{task.patient_name}</span>
                           {task.patient_account_masked && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded">
+                            <span className="text-[10px] font-mono px-1 py-0.2 bg-slate-100 text-slate-600 rounded">
                               {task.patient_account_masked}
                             </span>
                           )}
-                          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                            task.priority === "High" ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"
+                          <span className={`text-[10px] font-medium px-1.5 py-0.2 rounded border ${
+                            task.priority === "High" ? "bg-red-50 text-red-700 border-red-200" : "bg-blue-50 text-blue-700 border-blue-200"
                           }`}>
                             {task.follow_up_type}
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
-                          Phone: <span className="font-medium text-slate-700">{task.patient_phone}</span>
+                          Phone: <span className="font-medium text-slate-700 font-mono tabular-nums">{task.patient_phone}</span>
                           {task.due_time && ` • Time: ${task.due_time}`}
                           {task.last_outcome && ` • Prev: ${task.last_outcome} (Att #${task.current_attempt_number ?? 1})`}
                         </div>
                         {task.notes && (
-                          <p className="text-[11px] text-slate-600 italic line-clamp-1 mt-1">
+                          <p className="text-[11px] text-slate-600 italic truncate mt-0.5">
                             &quot;{task.notes}&quot;
                           </p>
                         )}
@@ -324,10 +349,10 @@ export default function EmployeeDashboardPage() {
 
                       <button
                         onClick={() => handleWorkTask(task)}
-                        className="shrink-0 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1 transition"
+                        className="shrink-0 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1 transition"
                       >
                         <span>Touch</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        <ArrowRight className="w-3 h-3" />
                       </button>
                     </div>
                   ));
@@ -336,59 +361,57 @@ export default function EmployeeDashboardPage() {
             </div>
 
             {/* RIGHT: TODAY'S ACTIVITY FEED */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-              <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+              <div className="p-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <h2 className="text-sm font-bold text-slate-900">Today&apos;s Recorded Activity</h2>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                  <h2 className="text-xs font-semibold text-slate-900">Today&apos;s Recorded Activity</h2>
                 </div>
-                <span className="text-xs font-semibold text-slate-500">
+                <span className="text-xs font-medium text-slate-500 font-mono tabular-nums">
                   {recentInteractions.length} Total
                 </span>
               </div>
 
-              <div className="p-4 divide-y divide-slate-100 flex-1 max-h-[460px] overflow-y-auto">
+              <div className="p-3 divide-y divide-slate-100 flex-1 max-h-[440px] overflow-y-auto">
                 {recentInteractions.length === 0 ? (
-                  <div className="py-12 text-center text-slate-400 text-xs font-medium">
-                    No interactions logged yet today. Click &quot;Record Interaction&quot; above to start.
+                  <div className="py-10 text-center text-slate-400 text-xs">
+                    No interactions logged yet today. Click &quot;New Interaction&quot; to begin.
                   </div>
                 ) : (
                   recentInteractions.map((item) => (
-                    <div key={item.id} className="py-3 space-y-1">
+                    <div key={item.id} className="py-2.5 space-y-1">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           {item.call_direction === "Outgoing" ? (
-                            <PhoneOutgoing className="w-3.5 h-3.5 text-blue-600" />
+                            <PhoneOutgoing className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                           ) : (
-                            <PhoneIncoming className="w-3.5 h-3.5 text-teal-600" />
+                            <PhoneIncoming className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                           )}
-                          <span className="text-xs font-bold text-slate-900">{item.patient_name || "Patient"}</span>
-                          <span className="text-[11px] font-medium text-slate-500">
-                            (Att #{item.attempt_number})
+                          <span className="text-xs font-semibold text-slate-900">
+                            {item.patient_name || "Patient Record"}
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            Attempt #{item.attempt_number}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            item.is_production_credited
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-slate-100 text-slate-600"
-                          }`}>
-                            {item.is_production_credited ? "Credited +1.00" : "Non-Credited 0.00"}
-                          </span>
-                          <span className="text-[10px] font-mono text-slate-400">
-                            {new Date(item.interaction_timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                          </span>
-                        </div>
+                        <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded border tabular-nums ${
+                          item.is_production_credited
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-slate-100 text-slate-600 border-slate-200"
+                        }`}>
+                          Credit: {item.credit_value}
+                        </span>
                       </div>
 
-                      <div className="text-xs font-medium text-blue-800">
-                        Outcome: <span className="font-semibold">{item.call_outcome}</span>
-                        {item.call_source && <span className="text-slate-500 font-normal"> • Source: {item.call_source}</span>}
+                      <div className="text-xs text-blue-700 font-medium pl-5">
+                        Outcome: {item.call_outcome}
                       </div>
 
-                      <p className="text-xs text-slate-600 italic bg-slate-50 p-2 rounded-lg border border-slate-100">
-                        &quot;{item.notes}&quot;
-                      </p>
+                      {item.notes && (
+                        <p className="text-xs text-slate-600 italic bg-slate-50 p-1.5 rounded border border-slate-200 pl-2">
+                          &quot;{item.notes}&quot;
+                        </p>
+                      )}
                     </div>
                   ))
                 )}
@@ -398,7 +421,6 @@ export default function EmployeeDashboardPage() {
           </div>
         </div>
 
-        {/* Modal for working a specific task */}
         <InteractionModal
           isOpen={workModalOpen}
           onClose={() => {

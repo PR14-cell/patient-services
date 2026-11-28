@@ -12,6 +12,7 @@ from app.api.deps import (
     clear_auth_cookies,
     get_client_ip,
     get_current_active_user,
+    get_session_token,
     set_auth_cookies,
     validate_csrf,
 )
@@ -173,6 +174,21 @@ async def login(
     )
 
 
+@router.post("/lock", summary="Lock Workstation")
+async def lock_workstation(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    user_session = getattr(request.state, "current_session", None)
+    now = datetime.now(timezone.utc)
+    if user_session:
+        user_session.is_locked = True
+        user_session.locked_at = now
+        await db.commit()
+    return {"status": "locked", "message": "Workstation locked successfully."}
+
+
 @router.post("/unlock", response_model=UnlockResponse, summary="Unlock Workstation")
 async def unlock_workstation(
     unlock_in: UnlockRequest,
@@ -200,11 +216,18 @@ async def logout(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
-    user_session = getattr(request.state, "current_session", None)
-    if user_session:
-        user_session.revoked_at = datetime.now(timezone.utc)
-        user_session.revocation_reason = "User initiated logout"
-        await db.commit()
+    token = get_session_token(request)
+    if token:
+        token_hash = hash_session_token(token)
+        stmt = select(UserSession).where(
+            UserSession.session_token_hash == token_hash,
+            UserSession.revoked_at.is_(None),
+        )
+        user_session = (await db.execute(stmt)).scalar_one_or_none()
+        if user_session:
+            user_session.revoked_at = datetime.now(timezone.utc)
+            user_session.revocation_reason = "User initiated logout"
+            await db.commit()
 
     clear_auth_cookies(response)
     return {"status": "success", "message": "Logged out successfully."}

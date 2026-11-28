@@ -8,6 +8,7 @@ from app.api.v1.endpoints import (
     health,
     installation,
     interactions,
+    organization,
     patients,
     practices,
     production,
@@ -22,6 +23,8 @@ api_router = APIRouter()
 # Core & Infrastructure
 api_router.include_router(health.router)
 api_router.include_router(installation.router)
+api_router.include_router(organization.router)
+api_router.include_router(organization.router, prefix="/admin", tags=["Organization & Branding"])
 api_router.include_router(auth.router)
 api_router.include_router(users.router)
 api_router.include_router(roles.router)

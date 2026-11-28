@@ -27,7 +27,7 @@ async def test_attempt_sequencing_and_production_concurrency_protection(client: 
     4. Savepoint error handling in process_patient_interaction recovers cleanly without aborting outer transaction.
     """
     # 1. Setup Organization, Practice, and Employees
-    org = Organization(name="The Billing Tree", is_active=True)
+    org = Organization(name="Patient Services Hub", is_active=True)
     db_session.add(org)
     await db_session.flush()
 

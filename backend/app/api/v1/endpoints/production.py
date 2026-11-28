@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -12,6 +12,7 @@ from app.db.session import get_db
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
 from app.models.production import ProductionCorrectionLog, ProductionLedger, ProductionTarget
+from app.models.team import Team
 from app.models.user import User
 from app.permissions.rbac import require_permission
 from app.schemas.production import (
@@ -34,18 +35,33 @@ async def _calculate_metrics_for_scope(
     employee_id: Optional[uuid.UUID] = None,
     team_id: Optional[uuid.UUID] = None,
 ) -> DailyProductionSummary:
-    """Calculates disaggregated metrics: total interactions, unique patients, and production credits."""
-    # 1. Base query for interactions
-    int_stmt = select(PatientInteraction).where(PatientInteraction.work_date == target_date)
+    """Calculates server-aggregated metrics: total interactions, unique patients, and production credits."""
+    # 1. Server-side single aggregation query for interactions and outcomes
+    int_agg = select(
+        func.count(PatientInteraction.id).label("total"),
+        func.count(distinct(PatientInteraction.patient_id)).label("unique_patients"),
+        func.sum(case((PatientInteraction.call_direction == "Incoming", 1), else_=0)).label("incoming"),
+        func.sum(case((PatientInteraction.call_direction == "Outgoing", 1), else_=0)).label("outgoing"),
+        func.sum(case((func.lower(PatientInteraction.call_outcome) == "appointment booked", 1), else_=0)).label("appt_booked"),
+        func.sum(case((func.lower(PatientInteraction.call_outcome) == "confirmed", 1), else_=0)).label("appt_confirmed"),
+        func.sum(case((func.lower(PatientInteraction.call_outcome) == "cancellation", 1), else_=0)).label("cancellations"),
+        func.sum(case((func.lower(PatientInteraction.call_outcome) == "rescheduled", 1), else_=0)).label("rescheduled"),
+    ).where(PatientInteraction.work_date == target_date)
+
     if employee_id:
-        int_stmt = int_stmt.where(PatientInteraction.employee_id == employee_id)
+        int_agg = int_agg.where(PatientInteraction.employee_id == employee_id)
     if team_id:
-        int_stmt = int_stmt.join(User, PatientInteraction.employee_id == User.id).where(User.team_id == team_id)
+        int_agg = int_agg.join(User, PatientInteraction.employee_id == User.id).where(User.team_id == team_id)
 
-    interactions = (await db.execute(int_stmt)).scalars().all()
-
-    total_interactions = len(interactions)
-    unique_patients = len({i.patient_id for i in interactions})
+    agg_res = (await db.execute(int_agg)).one()
+    total_interactions = agg_res.total or 0
+    unique_patients = agg_res.unique_patients or 0
+    incoming = agg_res.incoming or 0
+    outgoing = agg_res.outgoing or 0
+    appt_booked = agg_res.appt_booked or 0
+    appt_confirmed = agg_res.appt_confirmed or 0
+    cancellations = agg_res.cancellations or 0
+    rescheduled = agg_res.rescheduled or 0
 
     # 2. Production credits from production_ledger
     ledger_stmt = select(func.count(ProductionLedger.id)).where(ProductionLedger.work_date == target_date)
@@ -57,28 +73,25 @@ async def _calculate_metrics_for_scope(
     production_credits = (await db.execute(ledger_stmt)).scalar() or 0
     non_creditable = max(total_interactions - production_credits, 0)
 
-    # 3. Categorized call & outcome volumes
-    incoming = sum(1 for i in interactions if i.call_direction == "Incoming")
-    outgoing = sum(1 for i in interactions if i.call_direction == "Outgoing")
-    appt_booked = sum(1 for i in interactions if i.call_outcome.lower() == "appointment booked")
-    appt_confirmed = sum(1 for i in interactions if i.call_outcome.lower() == "confirmed")
-    cancellations = sum(1 for i in interactions if i.call_outcome.lower() == "cancellation")
-    rescheduled = sum(1 for i in interactions if i.call_outcome.lower() == "rescheduled")
-
-    # 4. Follow-up metrics
-    task_stmt = select(FollowUpTask)
+    # 3. Server-side single aggregation query for follow-up queues
+    task_agg = select(
+        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date == target_date, FollowUpTask.follow_up_type == "Callback"), 1), else_=0)).label("callbacks_due"),
+        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date == target_date), 1), else_=0)).label("followups_due"),
+        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date < target_date), 1), else_=0)).label("overdue"),
+        func.sum(case((and_(FollowUpTask.status == "Completed", func.date(FollowUpTask.completed_at) == target_date), 1), else_=0)).label("completed_today"),
+    )
     if employee_id:
-        task_stmt = task_stmt.where(FollowUpTask.assigned_user_id == employee_id)
+        task_agg = task_agg.where(FollowUpTask.assigned_user_id == employee_id)
     if team_id:
-        task_stmt = task_stmt.join(User, FollowUpTask.assigned_user_id == User.id).where(User.team_id == team_id)
+        task_agg = task_agg.join(User, FollowUpTask.assigned_user_id == User.id).where(User.team_id == team_id)
 
-    all_tasks = (await db.execute(task_stmt)).scalars().all()
-    callbacks_due = sum(1 for t in all_tasks if t.status == "Pending" and t.due_date == target_date and t.follow_up_type == "Callback")
-    followups_due = sum(1 for t in all_tasks if t.status == "Pending" and t.due_date == target_date)
-    overdue = sum(1 for t in all_tasks if t.status == "Pending" and t.due_date < target_date)
-    completed_today = sum(1 for t in all_tasks if t.status == "Completed" and t.completed_at and t.completed_at.date() == target_date)
+    task_res = (await db.execute(task_agg)).one()
+    callbacks_due = task_res.callbacks_due or 0
+    followups_due = task_res.followups_due or 0
+    overdue = task_res.overdue or 0
+    completed_today = task_res.completed_today or 0
 
-    # 5. Target lookup
+    # 4. Target lookup
     target_val = None
     target_pct = None
     if employee_id:
@@ -133,30 +146,85 @@ async def get_manager_metrics(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("production:read:team")),
 ):
+    """
+    High-performance database-aggregated metrics for manager operational dashboard.
+    Computes overall summary and individual employee performance breakdown via SQL GROUP BY.
+    """
     target_date = work_date or get_current_work_date()
     summary = await _calculate_metrics_for_scope(db, target_date=target_date, team_id=team_id)
 
-    # Calculate employee breakdown
-    emp_stmt = select(User).where(User.is_active.is_(True))
+    # 1. Aggregated interactions per employee in a single SQL query
+    emp_agg = (
+        select(
+            User.id.label("employee_id"),
+            User.full_name.label("employee_name"),
+            User.employee_code.label("employee_code"),
+            User.team_id.label("team_id"),
+            Team.name.label("team_name"),
+            func.coalesce(func.count(PatientInteraction.id), 0).label("total_interactions"),
+            func.coalesce(func.count(distinct(PatientInteraction.patient_id)), 0).label("unique_patients"),
+        )
+        .select_from(User)
+        .outerjoin(Team, User.team_id == Team.id)
+        .outerjoin(
+            PatientInteraction,
+            and_(
+                PatientInteraction.employee_id == User.id,
+                PatientInteraction.work_date == target_date,
+            ),
+        )
+        .where(User.is_active.is_(True))
+    )
     if team_id:
-        emp_stmt = emp_stmt.where(User.team_id == team_id)
+        emp_agg = emp_agg.where(User.team_id == team_id)
+    emp_agg = emp_agg.group_by(User.id, User.full_name, User.employee_code, User.team_id, Team.name).order_by(User.full_name.asc())
+    emp_rows = (await db.execute(emp_agg)).all()
 
-    employees = (await db.execute(emp_stmt)).scalars().all()
+    # 2. Credits per employee in 1 query
+    ledger_emp = (
+        select(
+            ProductionLedger.credited_employee_id,
+            func.count(ProductionLedger.id).label("credits"),
+        )
+        .where(ProductionLedger.work_date == target_date)
+        .group_by(ProductionLedger.credited_employee_id)
+    )
+    ledger_rows = dict((await db.execute(ledger_emp)).all())
+
+    # 3. Targets lookup in 1 batch query
+    targets_stmt = (
+        select(ProductionTarget)
+        .where(
+            ProductionTarget.target_type == "User",
+            ProductionTarget.effective_from <= target_date,
+        )
+        .order_by(ProductionTarget.created_at.desc())
+    )
+    all_targets = (await db.execute(targets_stmt)).scalars().all()
+    user_targets = {}
+    for t in all_targets:
+        if t.user_id and t.user_id not in user_targets:
+            user_targets[t.user_id] = t.target_value
+
     breakdown = []
-
-    for emp in employees:
-        emp_summary = await _calculate_metrics_for_scope(db, target_date=target_date, employee_id=emp.id)
+    for r in emp_rows:
+        total = r.total_interactions or 0
+        credits = ledger_rows.get(r.employee_id, 0)
+        target_v = user_targets.get(r.employee_id)
+        target_p = round((credits / target_v) * 100, 1) if target_v and target_v > 0 else 0.0
         breakdown.append(
             EmployeeProductionItem(
-                employee_id=emp.id,
-                employee_name=emp.full_name,
-                employee_code=emp.employee_code,
-                total_interactions=emp_summary.total_interactions,
-                unique_patients_worked=emp_summary.unique_patients_worked,
-                production_credits=emp_summary.patient_level_production_credits,
-                non_creditable_interactions=emp_summary.non_creditable_additional_interactions,
-                target_value=emp_summary.target_value,
-                target_percentage=emp_summary.target_percentage,
+                employee_id=r.employee_id,
+                employee_name=r.employee_name,
+                employee_code=r.employee_code,
+                team_id=r.team_id,
+                team_name=r.team_name,
+                total_interactions=total,
+                unique_patients_worked=r.unique_patients or 0,
+                production_credits=credits,
+                non_creditable_interactions=max(total - credits, 0),
+                target_value=target_v,
+                target_percentage=target_p,
             )
         )
 

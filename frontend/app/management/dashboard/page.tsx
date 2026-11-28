@@ -4,20 +4,19 @@ import React, { useState, useEffect, useCallback } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
+import { useOrganization } from "@/features/organization/OrganizationContext";
 import {
   Users,
-  Award,
-  PhoneCall,
-  AlertTriangle,
-  Target,
-  BarChart3,
+  Building2,
   Calendar,
   Search,
-  Filter,
   Eye,
   X,
-  Building2,
   RefreshCw,
+  BarChart3,
+  PhoneCall,
+  UserCheck,
+  CheckCircle2,
 } from "lucide-react";
 
 interface DailySummary {
@@ -38,8 +37,8 @@ interface EmployeeItem {
   team_name?: string;
   total_interactions: number;
   unique_patients_worked: number;
-  patient_level_production_credits: number;
-  non_creditable_additional_interactions: number;
+  production_credits: number;
+  non_creditable_interactions: number;
   target_value?: number;
   target_percentage?: number;
 }
@@ -53,6 +52,7 @@ interface ManagerData {
 interface InteractionDetail {
   id: string;
   patient_id: string;
+  patient_name?: string;
   work_date: string;
   interaction_timestamp: string;
   call_direction: string;
@@ -65,10 +65,10 @@ interface InteractionDetail {
 }
 
 export default function ManagementDashboardPage() {
+  const { organizationName, currentWorkDate } = useOrganization();
+
   const [data, setData] = useState<ManagerData | null>(null);
-  const [selectedDate, setSelectedDate] = useState<string>(
-    new Date().toISOString().split("T")[0]
-  );
+  const [selectedDate, setSelectedDate] = useState<string>(currentWorkDate);
   const [searchTerm, setSearchTerm] = useState("");
   const [isLoading, setIsLoading] = useState(true);
 
@@ -77,11 +77,19 @@ export default function ManagementDashboardPage() {
   const [drilldownInteractions, setDrilldownInteractions] = useState<InteractionDetail[]>([]);
   const [isDrilldownLoading, setIsDrilldownLoading] = useState(false);
 
+  // Update selectedDate if currentWorkDate updates initially
+  useEffect(() => {
+    if (currentWorkDate) {
+      setSelectedDate(currentWorkDate);
+    }
+  }, [currentWorkDate]);
+
   const loadManagementData = useCallback(async () => {
+    if (!selectedDate) return;
     setIsLoading(true);
     try {
       const res = await apiClient.get<ManagerData>(
-        `/production/manager/metrics?work_date=${selectedDate}`
+        `/production/management/metrics?work_date=${selectedDate}`
       );
       setData(res);
     } catch {
@@ -93,6 +101,18 @@ export default function ManagementDashboardPage() {
 
   useEffect(() => {
     loadManagementData();
+
+    // Auto-refresh on real-time operational events
+    const handleRefresh = () => {
+      loadManagementData();
+    };
+
+    window.addEventListener("interaction_logged", handleRefresh);
+    window.addEventListener("patient_created", handleRefresh);
+    return () => {
+      window.removeEventListener("interaction_logged", handleRefresh);
+      window.removeEventListener("patient_created", handleRefresh);
+    };
   }, [loadManagementData]);
 
   const handleOpenDrilldown = async (emp: EmployeeItem) => {
@@ -102,7 +122,7 @@ export default function ManagementDashboardPage() {
       const res = await apiClient.get<InteractionDetail[]>(
         `/interactions/employee/${emp.employee_id}?work_date=${selectedDate}`
       );
-      setDrilldownInteractions(res);
+      setDrilldownInteractions(res || []);
     } catch {
       setDrilldownInteractions([]);
     } finally {
@@ -110,117 +130,123 @@ export default function ManagementDashboardPage() {
     }
   };
 
-  const filteredEmployees = (data?.employee_breakdown || []).filter((emp) =>
-    emp.employee_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (emp.team_name && emp.team_name.toLowerCase().includes(searchTerm.toLowerCase()))
-  );
-
   const summary = data?.summary;
+  const employees = data?.employee_breakdown || [];
+
+  const filteredEmployees = employees.filter((emp) => {
+    const q = searchTerm.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      emp.employee_name.toLowerCase().includes(q) ||
+      (emp.employee_code && emp.employee_code.toLowerCase().includes(q)) ||
+      (emp.team_name && emp.team_name.toLowerCase().includes(q))
+    );
+  });
 
   return (
     <ProtectedRoute requiredRole="manager">
       <AppShell>
-        <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="space-y-5 max-w-7xl mx-auto">
           {/* Header Controls */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
             <div>
               <div className="flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-brand-navy-500" />
-                <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                <Building2 className="w-4 h-4 text-slate-700" />
+                <h1 className="text-base font-semibold tracking-tight text-slate-900">
                   Management & Production Matrix
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                The Billing Tree • Team Production Attainment & Real-Time Production Ledger
+                {organizationName || "Patient Services Hub"} • Team Production Attainment & Real-Time Production Ledger
               </p>
             </div>
 
             {/* Date Picker & Refresh */}
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-100 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700">
+            <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2 px-2.5 py-1 bg-slate-50 rounded-md border border-slate-200 text-xs font-medium text-slate-700">
                 <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                <span>Work Date:</span>
+                <span className="text-slate-500">Work Date:</span>
                 <input
                   type="date"
                   value={selectedDate}
                   onChange={(e) => setSelectedDate(e.target.value)}
-                  className="bg-transparent border-none text-xs font-bold text-slate-900 focus:outline-none cursor-pointer"
+                  className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
                 />
               </div>
 
               <button
                 onClick={loadManagementData}
                 disabled={isLoading}
-                className="p-2 border border-slate-200 hover:bg-slate-50 rounded-lg text-slate-600 transition"
+                className="p-1.5 border border-slate-200 hover:bg-slate-50 rounded-md text-slate-600 transition"
                 title="Refresh Matrix"
               >
-                <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
               </button>
             </div>
           </div>
 
           {/* TEAM SUMMARY TILES */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+              <span className="text-xs font-medium text-slate-600">
                 Organization Interactions
               </span>
-              <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+              <div className="mt-1 text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums">
                 {summary?.total_interactions ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">Total touches recorded</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Total touches recorded</p>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+              <span className="text-xs font-medium text-slate-600">
                 Unique Patients Serviced
               </span>
-              <div className="mt-2 text-2xl font-bold tracking-tight text-teal-700">
+              <div className="mt-1 text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums">
                 {summary?.unique_patients_worked ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">Distinct patients reached</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Distinct patients reached</p>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm ring-1 ring-emerald-500/20 bg-gradient-to-br from-white to-emerald-50/20">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+              <span className="text-xs font-medium text-slate-600">
                 Credited Production
               </span>
-              <div className="mt-2 text-2xl font-black tracking-tight text-emerald-700">
+              <div className="mt-1 text-2xl font-bold tracking-tight text-blue-600 font-mono tabular-nums">
                 {summary?.patient_level_production_credits ?? 0}
               </div>
-              <p className="text-[11px] text-emerald-700/80 mt-1">Deduplicated patient credits</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Deduplicated patient credits</p>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+              <span className="text-xs font-medium text-slate-600">
                 Duplicate Same-Day Touches
               </span>
-              <div className="mt-2 text-2xl font-bold tracking-tight text-slate-600">
+              <div className="mt-1 text-2xl font-bold tracking-tight text-slate-600 font-mono tabular-nums">
                 {summary?.non_creditable_additional_interactions ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">Credit value 0.00</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Credit value 0.00</p>
             </div>
           </div>
 
           {/* EMPLOYEE PRODUCTION MATRIX TABLE */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-3.5 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-slate-700" />
-                <h2 className="text-sm font-bold text-slate-900">
+                <h2 className="text-xs font-semibold text-slate-900">
                   Employee Daily Production & Target Attainment
                 </h2>
               </div>
 
               {/* Search Bar */}
-              <div className="relative w-full sm:w-64">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+              <div className="relative w-full sm:w-60">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
                 <input
                   type="text"
                   placeholder="Filter by employee or team..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-brand-navy-500"
+                  className="w-full pl-8 pr-3 py-1 bg-white border border-slate-300 rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-blue-600"
                 />
               </div>
             </div>
@@ -228,32 +254,33 @@ export default function ManagementDashboardPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-100/60 text-slate-600 font-semibold uppercase tracking-wider text-[10px] border-b border-slate-200">
-                    <th className="py-3 px-4">Employee</th>
-                    <th className="py-3 px-4">Team</th>
-                    <th className="py-3 px-4 text-right">Interactions</th>
-                    <th className="py-3 px-4 text-right">Unique Patients</th>
-                    <th className="py-3 px-4 text-right text-emerald-800 font-bold">Credits Earned</th>
-                    <th className="py-3 px-4 text-right">Target</th>
-                    <th className="py-3 px-4 text-right">Attainment</th>
-                    <th className="py-3 px-4 text-center">Inspect Activity</th>
+                  <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
+                    <th className="py-2.5 px-3">Employee</th>
+                    <th className="py-2.5 px-3">Team</th>
+                    <th className="py-2.5 px-3 text-right">Interactions</th>
+                    <th className="py-2.5 px-3 text-right">Unique Patients</th>
+                    <th className="py-2.5 px-3 text-right font-semibold text-slate-900">Credits Earned</th>
+                    <th className="py-2.5 px-3 text-right">Target</th>
+                    <th className="py-2.5 px-3 text-right">Attainment</th>
+                    <th className="py-2.5 px-3 text-center">Inspect Activity</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
+                <tbody className="divide-y divide-slate-100 text-slate-800">
                   {filteredEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                      <td colSpan={8} className="py-10 text-center text-slate-400">
                         No employee production records found for {selectedDate}.
                       </td>
                     </tr>
                   ) : (
                     filteredEmployees.map((emp) => {
                       const target = emp.target_value || 25;
-                      const attainment = Math.round((emp.patient_level_production_credits / target) * 100);
+                      const credits = emp.production_credits ?? 0;
+                      const attainment = Math.round((credits / target) * 100);
 
                       return (
-                        <tr key={emp.employee_id} className="hover:bg-slate-50/80 transition">
-                          <td className="py-3 px-4 font-semibold text-slate-900">
+                        <tr key={emp.employee_id} className="hover:bg-slate-50 transition">
+                          <td className="py-2.5 px-3 font-semibold text-slate-900">
                             {emp.employee_name}
                             {emp.employee_code && (
                               <span className="text-[10px] text-slate-400 font-mono ml-1.5">
@@ -261,30 +288,30 @@ export default function ManagementDashboardPage() {
                               </span>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-slate-500">{emp.team_name || "General"}</td>
-                          <td className="py-3 px-4 text-right font-mono">{emp.total_interactions}</td>
-                          <td className="py-3 px-4 text-right font-mono">{emp.unique_patients_worked}</td>
-                          <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">
-                            {emp.patient_level_production_credits}
+                          <td className="py-2.5 px-3 text-slate-500">{emp.team_name || "General"}</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">{emp.total_interactions}</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">{emp.unique_patients_worked}</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-blue-600">
+                            {credits}
                           </td>
-                          <td className="py-3 px-4 text-right font-mono text-slate-500">{target}</td>
-                          <td className="py-3 px-4 text-right">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-500">{target}</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                            <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium border ${
                               attainment >= 100
-                                ? "bg-emerald-100 text-emerald-800"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                                 : attainment >= 70
-                                ? "bg-blue-100 text-blue-800"
-                                : "bg-amber-100 text-amber-800"
+                                ? "bg-blue-50 text-blue-700 border-blue-200"
+                                : "bg-amber-50 text-amber-700 border-amber-200"
                             }`}>
                               {attainment}%
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-center">
+                          <td className="py-2.5 px-3 text-center">
                             <button
                               onClick={() => handleOpenDrilldown(emp)}
-                              className="px-2.5 py-1 border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 transition"
+                              className="px-2 py-1 border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 transition"
                             >
-                              <Eye className="w-3.5 h-3.5 text-slate-500" />
+                              <Eye className="w-3 h-3 text-slate-500" />
                               <span>Drill-down</span>
                             </button>
                           </td>
@@ -300,65 +327,65 @@ export default function ManagementDashboardPage() {
 
         {/* DRILLDOWN ACTIVITY MODAL */}
         {drilldownEmployee && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 overflow-y-auto">
-            <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-150">
-              <div className="bg-slate-900 px-6 py-4 flex items-center justify-between text-white border-b border-slate-800">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
+            <div className="w-full max-w-2xl bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden my-6">
+              <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white border-b border-slate-800">
                 <div>
-                  <h3 className="text-base font-bold">
+                  <h3 className="text-xs font-semibold">
                     Activity Audit: {drilldownEmployee.employee_name}
                   </h3>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-[11px] text-slate-400 font-mono tabular-nums">
                     Work Date: {selectedDate} • {drilldownInteractions.length} Total Recorded Touches
                   </p>
                 </div>
                 <button
                   onClick={() => setDrilldownEmployee(null)}
-                  className="w-8 h-8 rounded-lg hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
+                  className="w-7 h-7 rounded-md hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="p-6 max-h-[500px] overflow-y-auto divide-y divide-slate-100">
+              <div className="p-4 max-h-[460px] overflow-y-auto divide-y divide-slate-100">
                 {isDrilldownLoading ? (
-                  <div className="py-12 text-center text-slate-500 text-xs">
+                  <div className="py-10 text-center text-slate-500 text-xs">
                     Loading interaction audit...
                   </div>
                 ) : drilldownInteractions.length === 0 ? (
-                  <div className="py-12 text-center text-slate-400 text-xs">
+                  <div className="py-10 text-center text-slate-400 text-xs">
                     No recorded interactions for this employee on {selectedDate}.
                   </div>
                 ) : (
                   drilldownInteractions.map((item) => (
-                    <div key={item.id} className="py-3 space-y-1">
+                    <div key={item.id} className="py-2.5 space-y-1">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          <span className={`text-[10px] font-medium px-1.5 py-0.2 rounded border ${
                             item.is_production_credited
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-slate-100 text-slate-600"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
                           }`}>
                             Credit: {item.credit_value}
                           </span>
-                          <span className="text-xs font-bold text-slate-900">
-                            Attempt #{item.attempt_number} • {item.call_direction}
+                          <span className="text-xs font-semibold text-slate-900">
+                            {item.patient_name ? `${item.patient_name} • ` : ""}Attempt #{item.attempt_number} • {item.call_direction}
                           </span>
                         </div>
-                        <span className="text-[10px] font-mono text-slate-400">
+                        <span className="text-[10px] font-mono text-slate-400 tabular-nums">
                           {new Date(item.interaction_timestamp).toLocaleTimeString()}
                         </span>
                       </div>
 
-                      <div className="text-xs font-semibold text-blue-800">
+                      <div className="text-xs font-medium text-blue-700">
                         Outcome: {item.call_outcome}
                       </div>
 
-                      <p className="text-xs text-slate-600 italic bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+                      <p className="text-xs text-slate-600 italic bg-slate-50 p-2 rounded border border-slate-200">
                         &quot;{item.notes}&quot;
                       </p>
 
                       {!item.is_production_credited && item.credit_reason && (
-                        <div className="text-[11px] text-amber-700 bg-amber-50 p-1.5 rounded border border-amber-200">
+                        <div className="text-[11px] text-amber-800 bg-amber-50 p-1.5 rounded border border-amber-200">
                           Non-Credit Reason: {item.credit_reason}
                         </div>
                       )}
@@ -367,10 +394,10 @@ export default function ManagementDashboardPage() {
                 )}
               </div>
 
-              <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end">
                 <button
                   onClick={() => setDrilldownEmployee(null)}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg"
+                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-md shadow-xs"
                 >
                   Close
                 </button>

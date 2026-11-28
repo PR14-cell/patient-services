@@ -1,13 +1,13 @@
 # Patient Services Operations Hub
 ### Healthcare Operations & Daily Production Tracking Platform
-**Organization:** The Billing Tree  
+**Organization:** Configurable (Default: Patient Services Hub)  
 **Version:** 1.0.0 (Production Architecture)
 
 ---
 
 ## 1. System Overview
 
-The **Patient Services Operations Hub** is an internal healthcare operations and employee daily production application designed exclusively for **The Billing Tree**.
+The **Patient Services Operations Hub** is an enterprise healthcare operations and employee daily production application with dynamic organization branding.
 
 It streamlines four core operational areas:
 1. **Quick Patient Lookup & Interaction Entry:** Pre-entry lookup by account or phone number, shared phone disambiguation, and single-screen touchpoint logging.

@@ -120,7 +120,7 @@ def test_controlled_backup_and_restore_cycle(tmp_path):
     ledger_id = str(uuid.uuid4())
     task_id = str(uuid.uuid4())
 
-    cur.execute("INSERT INTO organizations VALUES (?, ?, ?)", (org_id, "The Billing Tree", 1))
+    cur.execute("INSERT INTO organizations VALUES (?, ?, ?)", (org_id, "Patient Services Hub", 1))
     cur.execute("INSERT INTO practices VALUES (?, ?, ?, ?, ?, ?)", (practice_id, org_id, "Main Practice", "MP-01", "America/New_York", 1))
     cur.execute("INSERT INTO users VALUES (?, ?, ?, ?, ?)", (user_id, "Auditor User", "audit@billingtree.com", "hash123", 1))
 

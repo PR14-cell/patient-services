@@ -7,7 +7,7 @@ from app.db.base import Base, UUIDPrimaryKeyMixin, TimestampMixin
 
 
 class Practice(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """Healthcare practice, medical center, or clinic network serviced by The Billing Tree."""
+    """Healthcare practice, medical center, or clinical facility."""
     __tablename__ = "practices"
 
     organization_id: Mapped[uuid.UUID] = mapped_column(

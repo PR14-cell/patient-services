@@ -12,7 +12,7 @@ import uuid
 # Ensure backend path is on sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend")))
 
-from app.core.security import hash_password, encrypt_field, compute_blind_index
+from app.core.security import hash_password, encrypt_field, compute_blind_index, normalize_phone_number
 from app.db.base import Base
 from app.db.init_db import seed_roles_and_permissions
 from app.db.session import AsyncSessionLocal, async_engine
@@ -24,7 +24,7 @@ from app.models.rbac import Role
 from app.models.patient import Patient
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
-from app.models.production import ProductionTarget, ProductionLedger
+from app.models.production import ProductionTarget
 from sqlalchemy import select
 
 
@@ -57,11 +57,14 @@ async def seed():
             db.add(team)
             await db.flush()
 
-        # 4. Create Users
+        # 4. Create Users (supporting both standard hub emails and legacy test credentials)
         users_to_create = [
-            ("admin@billingtree.com", "System Administrator", "AdminPass12345!", [admin_role], "ADM-001"),
-            ("manager@billingtree.com", "Sarah Supervisor", "ManagerPass12345!", [manager_role], "MGR-001"),
-            ("employee@billingtree.com", "John Operator", "EmpPass12345!", [emp_role], "EMP-101"),
+            ("admin@operationshub.com", "System Administrator", "AdminPass12345!", [admin_role], "ADM-001"),
+            ("manager@operationshub.com", "Sarah Supervisor", "ManagerPass12345!", [manager_role], "MGR-001"),
+            ("employee@operationshub.com", "John Operator", "EmpPass12345!", [emp_role], "EMP-101"),
+            ("admin@billingtree.com", "System Administrator", "AdminPass12345!", [admin_role], "ADM-002"),
+            ("manager@billingtree.com", "Sarah Supervisor", "ManagerPass12345!", [manager_role], "MGR-002"),
+            ("employee@billingtree.com", "John Operator", "EmpPass12345!", [emp_role], "EMP-102"),
         ]
 
         created_users = {}
@@ -89,8 +92,8 @@ async def seed():
                 created_users[email] = existing
 
         # 5. Set Daily Production Target for Operator
-        op_user = created_users.get("employee@billingtree.com")
-        admin_user = created_users.get("admin@billingtree.com")
+        admin_user = created_users.get("admin@operationshub.com") or created_users.get("admin@billingtree.com")
+        op_user = created_users.get("employee@operationshub.com") or created_users.get("employee@billingtree.com")
         if op_user and admin_user:
             t_stmt = select(ProductionTarget).where(ProductionTarget.user_id == op_user.id)
             if not (await db.execute(t_stmt)).scalar_one_or_none():
@@ -108,11 +111,11 @@ async def seed():
 
         # 6. Create Sample Patients
         sample_patients = [
-            ("Robert Taylor", "555-111-2222", "ACC-RT-1001", "robert@example.com", "124 Pine St, Springfield"),
-            ("Maria Garcia", "555-333-4444", "ACC-MG-1002", "maria@example.com", "789 Oak Ave, Phoenix"),
-            ("David Kim", "555-555-6666", None, "david@example.com", "432 Maple Rd, Scottsdale"),
-            ("Emily Watson", "555-0199", "ACC-EW-1004", "emily@example.com", "550 Cedar Blvd, Tempe"),
-            ("James Watson", "555-0199", "ACC-JW-1005", "james@example.com", "550 Cedar Blvd, Tempe"),
+            ("Robert Taylor", "(555) 111-2222", "ACC-RT-1001", "robert@example.com", "124 Pine St, Springfield"),
+            ("Maria Garcia", "(555) 333-4444", "ACC-MG-1002", "maria@example.com", "789 Oak Ave, Phoenix"),
+            ("David Kim", "(555) 555-6666", None, "david@example.com", "432 Maple Rd, Scottsdale"),
+            ("Emily Watson", "(555) 019-9001", "ACC-EW-1004", "emily@example.com", "550 Cedar Blvd, Tempe"),
+            ("James Watson", "(555) 019-9001", "ACC-JW-1005", "james@example.com", "550 Cedar Blvd, Tempe"),
         ]
 
         patients_created = []
@@ -122,7 +125,7 @@ async def seed():
                 pat = Patient(
                     practice_id=practice.id,
                     full_name=name,
-                    phone_number=phone,
+                    phone_number=normalize_phone_number(phone),
                     email=mail,
                     address=addr,
                     account_number_encrypted=encrypt_field(acc) if acc else None,
@@ -135,103 +138,64 @@ async def seed():
                 patients_created.append(pat)
                 print(f"[+] Created patient: {name}")
 
-        # 7. Create Sample Interactions and Follow-up Queue Tasks
+        # 7. Create Sample Interactions & Follow-up Queue Tasks
         if patients_created and op_user:
-            seq1 = uuid.uuid4()
-            seq2 = uuid.uuid4()
-            seq3 = uuid.uuid4()
-
-            # Interaction 1: Callback Requested yesterday
+            # Seed Source Interactions
             i1 = PatientInteraction(
                 organization_id=org.id,
                 practice_id=practice.id,
                 patient_id=patients_created[0].id,
                 employee_id=op_user.id,
-                sequence_id=seq1,
+                sequence_id=uuid.uuid4(),
                 work_date=date.today() - timedelta(days=1),
                 call_direction="Outgoing",
-                call_source="General Outreach",
+                call_source="Outreach Campaign",
                 attempt_number=1,
-                call_outcome="Call Back Requested",
+                call_outcome="Call Back",
                 notes="Patient requested callback yesterday regarding deductible",
-                callback_date=date.today() - timedelta(days=1),
+                callback_date=date.today(),
                 callback_time="10:00",
                 is_production_credited=True,
                 credit_value=Decimal("1.00"),
-                credit_reason="First interaction of work date",
+                credit_reason="Qualifying First Daily Touch",
             )
-            # Interaction 2: Voicemail today
             i2 = PatientInteraction(
                 organization_id=org.id,
                 practice_id=practice.id,
                 patient_id=patients_created[1].id,
                 employee_id=op_user.id,
-                sequence_id=seq2,
-                work_date=date.today(),
+                sequence_id=uuid.uuid4(),
+                work_date=date.today() - timedelta(days=1),
                 call_direction="Outgoing",
-                call_source="Queue Callback",
+                call_source="Scheduling Queue",
                 attempt_number=1,
                 call_outcome="Voicemail",
                 notes="Left voicemail yesterday, follow up on appointment availability",
                 follow_up_date=date.today(),
                 is_production_credited=True,
                 credit_value=Decimal("1.00"),
-                credit_reason="First interaction of work date",
+                credit_reason="Qualifying First Daily Touch",
             )
-            # Interaction 3: Appointment Booked 2 days ago
             i3 = PatientInteraction(
                 organization_id=org.id,
                 practice_id=practice.id,
                 patient_id=patients_created[2].id,
                 employee_id=op_user.id,
-                sequence_id=seq3,
-                work_date=date.today() - timedelta(days=2),
+                sequence_id=uuid.uuid4(),
+                work_date=date.today() - timedelta(days=1),
                 call_direction="Incoming",
                 attempt_number=1,
                 call_outcome="Appointment Booked",
-                notes="Check in before scheduled visit",
+                notes="Initial inquiry, scheduled appointment verification",
                 appointment_date=date.today() + timedelta(days=2),
                 is_production_credited=True,
                 credit_value=Decimal("1.00"),
-                credit_reason="First interaction of work date",
+                credit_reason="Qualifying First Daily Touch",
             )
             db.add_all([i1, i2, i3])
             await db.flush()
 
-            # Ledger entries
-            l1 = ProductionLedger(
-                organization_id=org.id,
-                patient_id=patients_created[0].id,
-                work_date=date.today() - timedelta(days=1),
-                interaction_id=i1.id,
-                credited_employee_id=op_user.id,
-                practice_id=practice.id,
-                credit_value=Decimal("1.00"),
-                credit_status="Credited",
-            )
-            l2 = ProductionLedger(
-                organization_id=org.id,
-                patient_id=patients_created[1].id,
-                work_date=date.today(),
-                interaction_id=i2.id,
-                credited_employee_id=op_user.id,
-                practice_id=practice.id,
-                credit_value=Decimal("1.00"),
-                credit_status="Credited",
-            )
-            l3 = ProductionLedger(
-                organization_id=org.id,
-                patient_id=patients_created[2].id,
-                work_date=date.today() - timedelta(days=2),
-                interaction_id=i3.id,
-                credited_employee_id=op_user.id,
-                practice_id=practice.id,
-                credit_value=Decimal("1.00"),
-                credit_status="Credited",
-            )
-            db.add_all([l1, l2, l3])
-            await db.flush()
-
+            # Seed Follow-up Queue Tasks linked to source interactions
             # Overdue task
             t1 = FollowUpTask(
                 patient_id=patients_created[0].id,
@@ -239,7 +203,7 @@ async def seed():
                 assigned_user_id=op_user.id,
                 created_by_id=op_user.id,
                 source_interaction_id=i1.id,
-                sequence_id=seq1,
+                sequence_id=uuid.uuid4(),
                 follow_up_type="Callback",
                 priority="High",
                 status="Pending",
@@ -254,7 +218,7 @@ async def seed():
                 assigned_user_id=op_user.id,
                 created_by_id=op_user.id,
                 source_interaction_id=i2.id,
-                sequence_id=seq2,
+                sequence_id=uuid.uuid4(),
                 follow_up_type="Voicemail Follow-up",
                 priority="Medium",
                 status="Pending",
@@ -269,7 +233,7 @@ async def seed():
                 assigned_user_id=op_user.id,
                 created_by_id=op_user.id,
                 source_interaction_id=i3.id,
-                sequence_id=seq3,
+                sequence_id=uuid.uuid4(),
                 follow_up_type="Appointment Verification",
                 priority="Low",
                 status="Pending",
@@ -278,7 +242,7 @@ async def seed():
             )
             db.add_all([t1, t2, t3])
             await db.flush()
-            print("[+] Seeded interactions, production ledger, and follow-up tasks (Overdue, Due Today, Upcoming)")
+            print("[+] Seeded interactions and follow-up tasks (Overdue, Due Today, Upcoming)")
 
         await db.commit()
         print("\n[SUCCESS] Seed data generated successfully.")

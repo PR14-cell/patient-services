@@ -37,6 +37,8 @@ class EmployeeProductionItem(BaseModel):
     employee_id: uuid.UUID
     employee_name: str
     employee_code: Optional[str] = None
+    team_id: Optional[uuid.UUID] = None
+    team_name: Optional[str] = None
     total_interactions: int = 0
     unique_patients_worked: int = 0
     production_credits: int = 0

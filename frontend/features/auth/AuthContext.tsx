@@ -57,6 +57,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isInstalled, setIsInstalled] = useState<boolean | null>(null);
   const router = useRouter();
   const pathname = usePathname();
+  const pathnameRef = useRef<string>(pathname);
+  pathnameRef.current = pathname;
   const lastActivityRef = useRef<number>(Date.now());
 
   const checkInstallation = useCallback(async (): Promise<boolean> => {
@@ -109,7 +111,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const handleExpired = () => {
       setUser(null);
       setIsLocked(false);
-      router.push("/login");
+      const currentPath = pathnameRef.current;
+      if (currentPath !== "/login" && currentPath !== "/setup") {
+        router.push("/login");
+      }
     };
 
     window.addEventListener("workstation_locked", handleLocked);

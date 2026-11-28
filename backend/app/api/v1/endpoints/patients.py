@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import re
 import uuid
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -30,9 +31,11 @@ router = APIRouter(prefix="/patients", tags=["Patient Directory & Lookup"])
 
 def _to_patient_read(p: Patient) -> PatientRead:
     masked = f"***-**-{p.account_number_last4}" if p.account_number_last4 else None
+    practice_name = p.practice.name if getattr(p, "practice", None) else None
     return PatientRead(
         id=p.id,
         practice_id=p.practice_id,
+        practice_name=practice_name,
         full_name=p.full_name,
         phone_number=p.phone_number,
         email=p.email,
@@ -47,9 +50,62 @@ def _to_patient_read(p: Patient) -> PatientRead:
     )
 
 
+def _build_patient_search_conditions(term: str) -> list:
+    """Builds multi-format search conditions across name, normalized/formatted phone, and account blind index."""
+    clean = term.strip()
+    digits = re.sub(r"\D", "", clean)
+    norm_phone = normalize_phone_number(clean)
+    bindex = compute_blind_index(clean)
+
+    conditions = [
+        Patient.full_name.ilike(f"%{clean}%"),
+        Patient.phone_number.like(f"%{clean}%"),
+    ]
+    if norm_phone:
+        conditions.append(Patient.phone_number == norm_phone)
+    if bindex:
+        conditions.append(Patient.account_number_bindex == bindex)
+
+    if len(digits) >= 10:
+        last10 = digits[-10:]
+        formatted_paren = f"({last10[:3]}) {last10[3:6]}-{last10[6:]}"
+        formatted_dash = f"{last10[:3]}-{last10[3:6]}-{last10[6:]}"
+        conditions.append(Patient.phone_number.like(f"%{formatted_paren}%"))
+        conditions.append(Patient.phone_number.like(f"%{formatted_dash}%"))
+        conditions.append(Patient.phone_number.like(f"%{last10}%"))
+    elif len(digits) >= 4:
+        conditions.append(Patient.phone_number.like(f"%{digits}%"))
+        conditions.append(Patient.account_number_last4 == digits[-4:])
+
+    return conditions
+
+
+@router.get("", response_model=List[PatientRead], summary="List Patients Directory")
+async def list_patients(
+    q: Optional[str] = Query(None, description="Optional search term"),
+    limit: int = Query(50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("patients:read")),
+):
+    """Returns the patient directory, optionally filtered by name, phone, or account number."""
+    stmt = (
+        select(Patient)
+        .options(selectinload(Patient.practice))
+        .where(Patient.is_active.is_(True))
+    )
+    if q and q.strip():
+        stmt = stmt.where(or_(*_build_patient_search_conditions(q)))
+
+    stmt = stmt.order_by(Patient.created_at.desc()).limit(limit)
+    patients = (await db.execute(stmt)).scalars().all()
+    return [_to_patient_read(p) for p in patients]
+
+
 @router.get("/lookup", response_model=List[PatientLookupResult], summary="Step 1 Quick Patient Lookup")
 async def quick_patient_lookup(
-    q: str = Query(..., min_length=2, description="Account number or phone number"),
+    q: Optional[str] = Query(None, description="General search (account number or phone)"),
+    phone_number: Optional[str] = Query(None, description="Direct phone search"),
+    account_number: Optional[str] = Query(None, description="Direct account search"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("patients:read")),
 ):
@@ -58,16 +114,20 @@ async def quick_patient_lookup(
     Searches by normalized phone number or account number blind index.
     Returns matched patients with open follow-ups, callbacks, and latest interaction summary.
     """
-    clean_q = q.strip()
-    norm_phone = normalize_phone_number(clean_q)
-    bindex = compute_blind_index(clean_q)
+    search_terms = []
+    if q and q.strip():
+        search_terms.append(q.strip())
+    if phone_number and phone_number.strip():
+        search_terms.append(phone_number.strip())
+    if account_number and account_number.strip():
+        search_terms.append(account_number.strip())
+
+    if not search_terms:
+        return []
 
     conditions = []
-    if norm_phone:
-        conditions.append(Patient.phone_number.like(f"%{clean_q}%"))
-        conditions.append(Patient.phone_number == norm_phone)
-    if bindex:
-        conditions.append(Patient.account_number_bindex == bindex)
+    for term in search_terms:
+        conditions.extend(_build_patient_search_conditions(term))
 
     stmt = (
         select(Patient)
@@ -142,7 +202,13 @@ async def detect_duplicate_patient(
     matches = []
     if phone:
         norm_phone = normalize_phone_number(phone)
-        stmt = select(Patient).where(Patient.phone_number == norm_phone)
+        digits = re.sub(r"\D", "", phone)
+        phone_conds = [Patient.phone_number == norm_phone]
+        if len(digits) >= 10:
+            last10 = digits[-10:]
+            phone_conds.append(Patient.phone_number == f"({last10[:3]}) {last10[3:6]}-{last10[6:]}")
+            phone_conds.append(Patient.phone_number == f"{last10[:3]}-{last10[3:6]}-{last10[6:]}")
+        stmt = select(Patient).where(or_(*phone_conds))
         phone_matches = (await db.execute(stmt)).scalars().all()
         for p in phone_matches:
             matches.append({"patient_id": str(p.id), "name": p.full_name, "matched_field": "phone_number"})
@@ -163,20 +229,12 @@ async def search_patients(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("patients:read")),
 ):
-    clean_q = q.strip()
-    norm_phone = normalize_phone_number(clean_q)
-    bindex = compute_blind_index(clean_q)
-
-    conditions = [
-        Patient.full_name.ilike(f"%{clean_q}%"),
-        Patient.phone_number.like(f"%{clean_q}%"),
-    ]
-    if norm_phone:
-        conditions.append(Patient.phone_number == norm_phone)
-    if bindex:
-        conditions.append(Patient.account_number_bindex == bindex)
-
-    stmt = select(Patient).where(or_(*conditions)).limit(25)
+    stmt = (
+        select(Patient)
+        .options(selectinload(Patient.practice))
+        .where(or_(*_build_patient_search_conditions(q)))
+        .limit(25)
+    )
     patients = (await db.execute(stmt)).scalars().all()
     return [_to_patient_read(p) for p in patients]
 
@@ -240,7 +298,9 @@ async def create_patient(
     )
     await db.commit()
 
-    return _to_patient_read(new_patient)
+    reloaded_stmt = select(Patient).options(selectinload(Patient.practice)).where(Patient.id == new_patient.id)
+    reloaded_patient = (await db.execute(reloaded_stmt)).scalar_one()
+    return _to_patient_read(reloaded_patient)
 
 
 @router.get("/{id}", response_model=PatientRead, summary="Get Patient by ID")
@@ -249,7 +309,7 @@ async def get_patient(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("patients:read")),
 ):
-    stmt = select(Patient).where(Patient.id == id)
+    stmt = select(Patient).options(selectinload(Patient.practice)).where(Patient.id == id)
     patient = (await db.execute(stmt)).scalar_one_or_none()
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")

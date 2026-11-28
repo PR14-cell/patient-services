@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -10,7 +10,7 @@ from app.api.deps import get_client_ip, get_current_active_user
 from app.db.session import get_db
 from app.models.interaction import PatientInteraction
 from app.models.user import User
-from app.permissions.rbac import require_permission
+from app.permissions.rbac import get_user_permissions, require_permission
 from app.schemas.interaction import InteractionCreate, InteractionRead
 from app.services.interaction_service import get_current_work_date, process_patient_interaction
 
@@ -18,10 +18,12 @@ router = APIRouter(prefix="/interactions", tags=["Patient Interactions"])
 
 
 def _to_interaction_read(i: PatientInteraction) -> InteractionRead:
-    emp_name = i.employee.full_name if i.employee else "Unknown"
+    emp_name = i.employee.full_name if getattr(i, "employee", None) else "Unknown"
+    patient_name = i.patient.full_name if getattr(i, "patient", None) else None
     return InteractionRead(
         id=i.id,
         patient_id=i.patient_id,
+        patient_name=patient_name,
         practice_id=i.practice_id,
         employee_id=i.employee_id,
         employee_name=emp_name,
@@ -69,11 +71,14 @@ async def record_interaction(
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
-    # Eagerly reload with employee
+    # Eagerly reload with employee and patient
     reloaded = (
         await db.execute(
             select(PatientInteraction)
-            .options(selectinload(PatientInteraction.employee))
+            .options(
+                selectinload(PatientInteraction.employee),
+                selectinload(PatientInteraction.patient),
+            )
             .where(PatientInteraction.id == interaction.id)
         )
     ).scalar_one()
@@ -89,7 +94,10 @@ async def get_patient_interactions(
 ):
     stmt = (
         select(PatientInteraction)
-        .options(selectinload(PatientInteraction.employee))
+        .options(
+            selectinload(PatientInteraction.employee),
+            selectinload(PatientInteraction.patient),
+        )
         .where(PatientInteraction.patient_id == id)
         .order_by(PatientInteraction.interaction_timestamp.desc())
     )
@@ -97,23 +105,53 @@ async def get_patient_interactions(
     return [_to_interaction_read(i) for i in interactions]
 
 
-@router.get("/today", response_model=List[InteractionRead], summary="Get Today's Interactions")
-async def get_todays_interactions(
-    employee_id: Optional[uuid.UUID] = Query(None),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("interactions:read")),
-):
-    work_date = get_current_work_date()
-    target_emp = employee_id or current_user.id
-
+async def _fetch_employee_interactions(
+    db: AsyncSession,
+    target_emp: uuid.UUID,
+    target_date: date,
+) -> List[InteractionRead]:
     stmt = (
         select(PatientInteraction)
-        .options(selectinload(PatientInteraction.employee))
+        .options(
+            selectinload(PatientInteraction.employee),
+            selectinload(PatientInteraction.patient),
+        )
         .where(
             PatientInteraction.employee_id == target_emp,
-            PatientInteraction.work_date == work_date,
+            PatientInteraction.work_date == target_date,
         )
         .order_by(PatientInteraction.interaction_timestamp.desc())
     )
     interactions = (await db.execute(stmt)).scalars().all()
     return [_to_interaction_read(i) for i in interactions]
+
+
+@router.get("/today", response_model=List[InteractionRead], summary="Get Today's Interactions")
+@router.get("/my/today", response_model=List[InteractionRead], summary="Get Current Employee's Today Interactions")
+async def get_todays_interactions(
+    employee_id: Optional[uuid.UUID] = Query(None),
+    work_date: Optional[date] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("interactions:read")),
+):
+    target_date = work_date or get_current_work_date()
+    target_emp = employee_id or current_user.id
+    return await _fetch_employee_interactions(db, target_emp=target_emp, target_date=target_date)
+
+
+@router.get("/employee/{employee_id}", response_model=List[InteractionRead], summary="Get Employee Interactions for Work Date")
+async def get_employee_interactions_by_date(
+    employee_id: uuid.UUID,
+    work_date: Optional[date] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("interactions:read")),
+):
+    if employee_id != current_user.id:
+        perms = get_user_permissions(current_user)
+        if "production:read:team" not in perms and "production:read:all" not in perms:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions to inspect another employee's activity.",
+            )
+    target_date = work_date or get_current_work_date()
+    return await _fetch_employee_interactions(db, target_emp=employee_id, target_date=target_date)

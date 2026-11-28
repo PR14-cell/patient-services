@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 import uuid
-from typing import Optional
+from typing import Any, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -21,6 +21,25 @@ class InteractionCreate(BaseModel):
     follow_up_date: Optional[date] = None
 
     originating_follow_up_id: Optional[uuid.UUID] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def clean_empty_strings(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for k, v in list(data.items()):
+                if isinstance(v, str) and not v.strip():
+                    if k in {
+                        "appointment_date",
+                        "appointment_time",
+                        "callback_date",
+                        "callback_time",
+                        "follow_up_date",
+                        "originating_follow_up_id",
+                        "practice_id",
+                        "call_source",
+                    }:
+                        data[k] = None
+        return data
 
     @model_validator(mode="after")
     def validate_conditional_fields(self) -> "InteractionCreate":
@@ -45,6 +64,7 @@ class InteractionRead(BaseModel):
 
     id: uuid.UUID
     patient_id: uuid.UUID
+    patient_name: Optional[str] = None
     practice_id: uuid.UUID
     employee_id: uuid.UUID
     employee_name: Optional[str] = None

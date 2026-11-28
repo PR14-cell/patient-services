@@ -1,7 +1,8 @@
+import re
 from datetime import date, datetime
 import uuid
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_validator
 
 
 class PatientBase(BaseModel):
@@ -13,6 +14,23 @@ class PatientBase(BaseModel):
     state: Optional[str] = None
     zip_code: Optional[str] = None
     account_number: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def clean_empty_strings(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for k in ["email", "address", "city", "state", "zip_code", "account_number", "practice_id"]:
+                if k in data and isinstance(data[k], str) and not data[k].strip():
+                    data[k] = None
+        return data
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_phone(cls, v: str) -> str:
+        digits = re.sub(r"[^\d]", "", v or "")
+        if len(digits) < 10:
+            raise ValueError("Phone number must contain at least 10 digits.")
+        return v.strip()
 
 
 class PatientCreate(PatientBase):
@@ -36,6 +54,7 @@ class PatientRead(BaseModel):
 
     id: uuid.UUID
     practice_id: uuid.UUID
+    practice_name: Optional[str] = None
     full_name: str
     phone_number: str
     email: Optional[str] = None

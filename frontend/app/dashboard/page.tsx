@@ -16,7 +16,7 @@ export default function DashboardRouterPage() {
       return;
     }
 
-    if (hasRole("admin") || hasRole("manager") || hasRole("supervisor")) {
+    if (hasRole("admin") || hasRole("management") || hasRole("manager") || hasRole("supervisor")) {
       router.replace("/management/dashboard");
     } else {
       router.replace("/employee/dashboard");
