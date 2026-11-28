@@ -96,7 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const initAuth = async () => {
       const installed = await checkInstallation();
       if (!installed && pathname !== "/setup") {
-        router.push("/setup");
+        router.replace("/setup");
         setIsLoading(false);
         return;
       }
@@ -104,6 +104,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     initAuth();
   }, [checkInstallation, refreshUser, pathname, router]);
+
+  // Redirect to /login whenever auth check finishes and no active user/lock is detected
+  useEffect(() => {
+    if (isLoading || user || isLocked) return;
+    if (isInstalled === false) return;
+    if (pathname !== "/login" && pathname !== "/setup") {
+      router.replace("/login");
+    }
+  }, [isLoading, user, isLocked, isInstalled, pathname, router]);
 
   // Handle global workstation lock and session expiry events
   useEffect(() => {
