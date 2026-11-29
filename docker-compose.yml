@@ -35,7 +35,7 @@ services:
   # ----------------------------------------------------------------------------
   backend:
     build:
-      context: ./backend
+      context: https://github.com/PR14-cell/patient-services.git#master:backend
       dockerfile: Dockerfile
     labels:
       org.opencontainers.image.title: "patient-services-backend"
@@ -78,7 +78,7 @@ services:
   # ----------------------------------------------------------------------------
   frontend:
     build:
-      context: ./frontend
+      context: https://github.com/PR14-cell/patient-services.git#master:frontend
       dockerfile: Dockerfile
     labels:
       org.opencontainers.image.title: "patient-services-frontend"
