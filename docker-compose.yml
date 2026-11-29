@@ -1,3 +1,11 @@
+# ==============================================================================
+# Patient Services Operations Hub (patient-services)
+# Repository: https://github.com/PR14-cell/patient-services.git
+# Clone:      git clone https://github.com/PR14-cell/patient-services.git
+# Update:     git pull origin master && docker compose up -d --build
+# ==============================================================================
+name: patient-services
+
 services:
   # ----------------------------------------------------------------------------
   # 1. PostgreSQL 16 Database
@@ -29,6 +37,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    labels:
+      org.opencontainers.image.title: "patient-services-backend"
+      org.opencontainers.image.source: "https://github.com/PR14-cell/patient-services.git"
     container_name: patient_hub_backend
     restart: unless-stopped
     environment:
@@ -69,6 +80,9 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+    labels:
+      org.opencontainers.image.title: "patient-services-frontend"
+      org.opencontainers.image.source: "https://github.com/PR14-cell/patient-services.git"
     container_name: patient_hub_frontend
     restart: unless-stopped
     environment:
