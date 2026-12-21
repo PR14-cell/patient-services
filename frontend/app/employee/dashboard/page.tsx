@@ -6,7 +6,8 @@ import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
-import { InteractionModal } from "@/components/interactions/InteractionModal";
+import { useInteractionModal } from "@/components/interactions/InteractionModalContext";
+import { DateRangePresets } from "@/components/ui/DateRangePresets";
 import {
   PhoneCall,
   Users,
@@ -70,9 +71,10 @@ interface InteractionItem {
   credit_reason?: string;
 }
 
-export default function EmployeeDashboardPage() {
+function EmployeeDashboardContent() {
   const { user } = useAuth();
   const { organizationName, currentWorkDate } = useOrganization();
+  const { openInteractionModal } = useInteractionModal();
 
   const [metrics, setMetrics] = useState<EmployeeMetrics | null>(null);
   const [queue, setQueue] = useState<FollowUpQueue | null>(null);
@@ -89,11 +91,6 @@ export default function EmployeeDashboardPage() {
       setEndDate((prev) => prev || currentWorkDate);
     }
   }, [currentWorkDate]);
-
-  // Modal orchestration for working queue tasks
-  const [workModalOpen, setWorkModalOpen] = useState(false);
-  const [selectedTaskPatientId, setSelectedTaskPatientId] = useState<string | undefined>(undefined);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>(undefined);
 
   const loadDashboardData = useCallback(async () => {
     setIsLoading(true);
@@ -136,9 +133,11 @@ export default function EmployeeDashboardPage() {
   }, [loadDashboardData]);
 
   const handleWorkTask = (task: FollowUpTask) => {
-    setSelectedTaskPatientId(task.patient_id);
-    setSelectedTaskId(task.id);
-    setWorkModalOpen(true);
+    openInteractionModal({
+      patientId: task.patient_id,
+      followUpId: task.id,
+      onSuccess: loadDashboardData,
+    });
   };
 
   const targetValue = metrics?.target_value || 25;
@@ -146,48 +145,57 @@ export default function EmployeeDashboardPage() {
   const attainmentPercent = Math.min(Math.round((creditsEarned / targetValue) * 100), 100);
 
   return (
-    <ProtectedRoute>
-      <AppShell>
         <div className="space-y-5 max-w-7xl mx-auto">
-          {/* Top Banner: Greeting & Quick Refresh */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
-            <div>
-              <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                Welcome, {user?.full_name}
-              </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {organizationName || "Patient Services Hub"} • <span className="font-mono tabular-nums">{currentWorkDate}</span>
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 rounded-md border border-slate-200 text-xs text-slate-700">
-                <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span className="text-slate-500">From:</span>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none font-mono tabular-nums cursor-pointer"
-                />
-                <span className="text-slate-400">–</span>
-                <span className="text-slate-500">To:</span>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none font-mono tabular-nums cursor-pointer"
-                />
+          {/* Top Banner: Greeting & Date Range */}
+          <div className="flex flex-col gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h1 className="text-base font-semibold tracking-tight text-slate-900">
+                  Welcome, {user?.full_name}
+                </h1>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {organizationName || "Patient Services Hub"} • <span className="font-mono tabular-nums">{currentWorkDate}</span>
+                </p>
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 rounded-md border border-slate-200 text-xs text-slate-700">
+                  <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span className="text-slate-500">From:</span>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none font-mono tabular-nums cursor-pointer"
+                  />
+                  <span className="text-slate-400">–</span>
+                  <span className="text-slate-500">To:</span>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none font-mono tabular-nums cursor-pointer"
+                  />
+                </div>
 
-              <button
-                onClick={loadDashboardData}
-                disabled={isLoading}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md hover:bg-slate-50 transition"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-                <span>Refresh</span>
-              </button>
+                <button
+                  onClick={loadDashboardData}
+                  disabled={isLoading}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md hover:bg-slate-50 transition"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
             </div>
+            <DateRangePresets
+              baseDate={currentWorkDate}
+              startDate={startDate}
+              endDate={endDate}
+              onChange={(s, e) => {
+                setStartDate(s);
+                setEndDate(e);
+              }}
+            />
           </div>
 
           {/* DISAGGREGATED METRICS GRID */}
@@ -453,18 +461,14 @@ export default function EmployeeDashboardPage() {
 
           </div>
         </div>
+  );
+}
 
-        <InteractionModal
-          isOpen={workModalOpen}
-          onClose={() => {
-            setWorkModalOpen(false);
-            setSelectedTaskPatientId(undefined);
-            setSelectedTaskId(undefined);
-          }}
-          preselectedPatientId={selectedTaskPatientId}
-          preselectedFollowUpId={selectedTaskId}
-          onSuccess={loadDashboardData}
-        />
+export default function EmployeeDashboardPage() {
+  return (
+    <ProtectedRoute>
+      <AppShell>
+        <EmployeeDashboardContent />
       </AppShell>
     </ProtectedRoute>
   );

@@ -92,4 +92,28 @@ class Settings(BaseSettings):
         return ["http://localhost:3000"]
 
 
+DEFAULT_SECRET_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+DEFAULT_ENCRYPTION_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+DEFAULT_BLIND_INDEX_PEPPER = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+
+def validate_production_secrets(cfg: "Settings") -> None:
+    """Refuses to start in production mode if placeholder cryptographic secrets are still configured."""
+    if cfg.APP_ENV.lower() != "production":
+        return
+    insecure = []
+    if not cfg.SECRET_KEY or cfg.SECRET_KEY == DEFAULT_SECRET_KEY or len(cfg.SECRET_KEY) < 32:
+        insecure.append("SECRET_KEY")
+    if not cfg.ENCRYPTION_KEY_SECRET or cfg.ENCRYPTION_KEY_SECRET == DEFAULT_ENCRYPTION_KEY:
+        insecure.append("ENCRYPTION_KEY_SECRET")
+    if not cfg.BLIND_INDEX_PEPPER or cfg.BLIND_INDEX_PEPPER == DEFAULT_BLIND_INDEX_PEPPER or len(cfg.BLIND_INDEX_PEPPER) < 32:
+        insecure.append("BLIND_INDEX_PEPPER")
+    if "ChangeMeInProductionPassword123!" in cfg.DATABASE_URL:
+        insecure.append("DATABASE_URL password")
+    if insecure:
+        raise RuntimeError(
+            f"Refusing to start in production with insecure default configuration: {', '.join(insecure)}"
+        )
+
+
 settings = Settings()

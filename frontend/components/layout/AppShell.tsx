@@ -1,66 +1,124 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { WorkstationLockModal } from "@/components/auth/WorkstationLockModal";
+import { ChangePasswordModal } from "@/components/auth/ChangePasswordModal";
 import { InteractionModal } from "@/components/interactions/InteractionModal";
-import { CheckCircle2 } from "lucide-react";
+import {
+  InteractionModalContext,
+  OpenInteractionModalOptions,
+} from "@/components/interactions/InteractionModalContext";
+import { ToastType } from "@/lib/toast";
+import { CheckCircle2, AlertCircle, Info } from "lucide-react";
 
 interface AppShellProps {
   children: React.ReactNode;
 }
 
 export function AppShell({ children }: AppShellProps) {
-  const [isInteractionModalOpen, setIsInteractionModalOpen] = useState(false);
-  const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalOpts, setModalOpts] = useState<OpenInteractionModalOptions>({});
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: ToastType } | null>(null);
+
+  const openInteractionModal = useCallback((opts: OpenInteractionModalOptions = {}) => {
+    setModalOpts(opts);
+    setModalOpen(true);
+  }, []);
+
+  const closeInteractionModal = useCallback(() => {
+    setModalOpen(false);
+    setModalOpts({});
+  }, []);
 
   useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
+    const triggerToast = (message: string, type: ToastType = "success") => {
+      setToast({ message, type });
+      if (timeoutId) clearTimeout(timeoutId);
+      timeoutId = setTimeout(
+        () => {
+          setToast(null);
+        },
+        type === "error" ? 4500 : 3000
+      );
+    };
+
     const handleInteractionLogged = (e: Event) => {
       const detail = (e as CustomEvent)?.detail;
       const patientName = detail?.patient_name;
-      setSaveToast(patientName ? `Saved for ${patientName}` : "Interaction saved");
+      triggerToast(patientName ? `Saved for ${patientName}` : "Interaction saved", "success");
+    };
 
-      if (timeoutId) clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => {
-        setSaveToast(null);
-      }, 3000);
+    const handleAppToast = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.message) {
+        triggerToast(detail.message, detail.type || "info");
+      }
     };
 
     window.addEventListener("interaction_logged", handleInteractionLogged);
+    window.addEventListener("app_toast", handleAppToast);
     return () => {
       window.removeEventListener("interaction_logged", handleInteractionLogged);
+      window.removeEventListener("app_toast", handleAppToast);
       if (timeoutId) clearTimeout(timeoutId);
     };
   }, []);
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 font-sans text-slate-900">
-      <Sidebar onOpenInteractionModal={() => setIsInteractionModalOpen(true)} />
-      
-      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
-        <Header onOpenInteractionModal={() => setIsInteractionModalOpen(true)} />
-        
-        <main className="flex-1 overflow-y-auto p-6">
-          {children}
-        </main>
-      </div>
+    <InteractionModalContext.Provider value={{ openInteractionModal }}>
+      <div className="flex h-screen w-screen overflow-hidden bg-slate-50 font-sans text-slate-900">
+        <Sidebar
+          onOpenInteractionModal={() => openInteractionModal()}
+          onOpenAccountModal={() => setPasswordModalOpen(true)}
+        />
 
-      <WorkstationLockModal />
-      
-      <InteractionModal
-        isOpen={isInteractionModalOpen}
-        onClose={() => setIsInteractionModalOpen(false)}
-      />
+        <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+          <Header onOpenInteractionModal={() => openInteractionModal()} />
 
-      {saveToast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-3.5 py-2 bg-slate-900 text-white text-xs font-medium rounded-md shadow-lg border border-slate-700">
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span>{saveToast}</span>
+          <main className="flex-1 overflow-y-auto p-6">{children}</main>
         </div>
-      )}
-    </div>
+
+        <WorkstationLockModal />
+        <ChangePasswordModal
+          isOpen={passwordModalOpen}
+          onClose={() => setPasswordModalOpen(false)}
+        />
+
+        <InteractionModal
+          isOpen={modalOpen}
+          onClose={closeInteractionModal}
+          preselectedPatientId={modalOpts.patientId}
+          preselectedFollowUpId={modalOpts.followUpId}
+          initialStep={modalOpts.initialStep}
+          onSuccess={modalOpts.onSuccess}
+        />
+
+        {toast && (
+          <div
+            className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md shadow-lg border ${
+              toast.type === "error"
+                ? "bg-red-700 text-white border-red-800"
+                : toast.type === "info"
+                ? "bg-slate-800 text-white border-slate-700"
+                : "bg-slate-900 text-white border-slate-700"
+            }`}
+          >
+            {toast.type === "error" ? (
+              <AlertCircle className="w-3.5 h-3.5 text-red-200 shrink-0" />
+            ) : toast.type === "info" ? (
+              <Info className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            )}
+            <span>{toast.message}</span>
+          </div>
+        )}
+      </div>
+    </InteractionModalContext.Provider>
   );
 }

@@ -4,7 +4,9 @@ import React, { useState, useEffect } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient, resolveApiUrl } from "@/lib/api";
+import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
+import { DateRangePresets } from "@/components/ui/DateRangePresets";
 import {
   FileSpreadsheet,
   Download,
@@ -24,6 +26,8 @@ interface Team {
 }
 
 export default function ReportsPage() {
+  const { hasPermission } = useAuth();
+  const canExportAll = hasPermission("reports:export");
   const { currentWorkDate } = useOrganization();
   const [startDate, setStartDate] = useState(currentWorkDate);
   const [endDate, setEndDate] = useState(currentWorkDate);
@@ -44,8 +48,10 @@ export default function ReportsPage() {
 
   useEffect(() => {
     apiClient.get<Practice[]>("/practices").then(setPractices).catch(() => {});
-    apiClient.get<Team[]>("/teams").then(setTeams).catch(() => {});
-  }, []);
+    if (canExportAll) {
+      apiClient.get<Team[]>("/teams").then(setTeams).catch(() => {});
+    }
+  }, [canExportAll]);
 
   const handleDownload = async (type: "interactions" | "production") => {
     setExportError(null);
@@ -121,11 +127,22 @@ export default function ReportsPage() {
             </div>
           )}
           <div className="bg-white p-4 rounded-md border border-slate-200 shadow-sm space-y-3">
-            <h2 className="text-xs font-semibold text-slate-900">
-              Export Filters
-            </h2>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-slate-900">
+                Export Filters
+              </h2>
+              <DateRangePresets
+                baseDate={currentWorkDate}
+                startDate={startDate}
+                endDate={endDate}
+                onChange={(s, e) => {
+                  setStartDate(s);
+                  setEndDate(e);
+                }}
+              />
+            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className={`grid grid-cols-1 sm:grid-cols-2 ${canExportAll ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Start work date
@@ -168,23 +185,25 @@ export default function ReportsPage() {
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Team
-                </label>
-                <select
-                  value={selectedTeamId}
-                  onChange={(e) => setSelectedTeamId(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 bg-white"
-                >
-                  <option value="">All teams</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {canExportAll && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Team
+                  </label>
+                  <select
+                    value={selectedTeamId}
+                    onChange={(e) => setSelectedTeamId(e.target.value)}
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 bg-white"
+                  >
+                    <option value="">All teams</option>
+                    {teams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           </div>
 

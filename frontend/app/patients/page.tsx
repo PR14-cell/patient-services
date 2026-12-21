@@ -4,7 +4,8 @@ import React, { useState, useEffect, useCallback } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
-import { InteractionModal } from "@/components/interactions/InteractionModal";
+import { showToast } from "@/lib/toast";
+import { useInteractionModal } from "@/components/interactions/InteractionModalContext";
 import {
   Users,
   Search,
@@ -12,6 +13,8 @@ import {
   Eye,
   X,
   Plus,
+  Pencil,
+  Calendar,
 } from "lucide-react";
 
 interface Patient {
@@ -45,29 +48,52 @@ interface InteractionHistoryItem {
   credit_reason?: string;
 }
 
-export default function PatientsPage() {
+interface AppointmentItem {
+  id: string;
+  appointment_date: string;
+  appointment_time?: string;
+  appointment_status: string;
+  practice_name?: string;
+  notes?: string;
+}
+
+const PAGE_SIZE = 50;
+
+function PatientsContent() {
+  const { openInteractionModal } = useInteractionModal();
   const [patients, setPatients] = useState<Patient[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   // Selected patient for detail drawer
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
+  const [historyTab, setHistoryTab] = useState<"interactions" | "appointments">("interactions");
   const [patientHistory, setPatientHistory] = useState<InteractionHistoryItem[]>([]);
+  const [patientAppointments, setPatientAppointments] = useState<AppointmentItem[]>([]);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
 
-  // Modal interaction trigger
-  const [interactionModalOpen, setInteractionModalOpen] = useState(false);
-  const [targetPatientId, setTargetPatientId] = useState<string | undefined>(undefined);
-  const [modalInitialStep, setModalInitialStep] = useState<"lookup" | "create_patient">("lookup");
+  // Edit patient modal
+  const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
+  const [editForm, setEditForm] = useState({ full_name: "", phone_number: "", email: "", address: "" });
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
-  const loadPatients = useCallback(async (query: string = "") => {
+  const loadPatients = useCallback(async (query: string = "", pageOffset: number = 0) => {
     setIsLoading(true);
     try {
-      const endpoint = query ? `/patients?q=${encodeURIComponent(query)}` : "/patients";
-      const data = await apiClient.get<Patient[]>(endpoint);
-      setPatients(data || []);
-    } catch {
+      const params = new URLSearchParams();
+      if (query) params.append("q", query);
+      params.append("limit", String(PAGE_SIZE));
+      params.append("offset", String(pageOffset));
+      const data = await apiClient.get<Patient[]>(`/patients?${params.toString()}`);
+      const list = data || [];
+      setPatients(list);
+      setHasMore(list.length === PAGE_SIZE);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load patients", "error");
       setPatients([]);
+      setHasMore(false);
     } finally {
       setIsLoading(false);
     }
@@ -75,14 +101,19 @@ export default function PatientsPage() {
 
   const handleOpenPatientHistory = useCallback(async (patient: Patient) => {
     setSelectedPatient(patient);
+    setHistoryTab("interactions");
     setIsHistoryLoading(true);
     try {
-      const history = await apiClient.get<InteractionHistoryItem[]>(
-        `/interactions/patient/${patient.id}`
-      );
+      const [history, appts] = await Promise.all([
+        apiClient.get<InteractionHistoryItem[]>(`/interactions/patient/${patient.id}`),
+        apiClient.get<AppointmentItem[]>(`/appointments/patient/${patient.id}`).catch(() => []),
+      ]);
       setPatientHistory(history || []);
-    } catch {
+      setPatientAppointments(appts || []);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load patient history", "error");
       setPatientHistory([]);
+      setPatientAppointments([]);
     } finally {
       setIsHistoryLoading(false);
     }
@@ -90,257 +121,401 @@ export default function PatientsPage() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadPatients(searchTerm);
+      loadPatients(searchTerm, offset);
     }, 250);
     return () => clearTimeout(timer);
-  }, [loadPatients, searchTerm]);
+  }, [loadPatients, searchTerm, offset]);
 
   useEffect(() => {
-    // Auto-refresh when new patient or interaction is recorded
     const handleRefresh = () => {
-      loadPatients(searchTerm);
+      loadPatients(searchTerm, offset);
       if (selectedPatient) {
         handleOpenPatientHistory(selectedPatient);
       }
     };
-
     window.addEventListener("patient_created", handleRefresh);
     window.addEventListener("interaction_logged", handleRefresh);
     return () => {
       window.removeEventListener("patient_created", handleRefresh);
       window.removeEventListener("interaction_logged", handleRefresh);
     };
-  }, [loadPatients, searchTerm, selectedPatient, handleOpenPatientHistory]);
+  }, [loadPatients, searchTerm, offset, selectedPatient, handleOpenPatientHistory]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadPatients(searchTerm);
+    setOffset(0);
+    loadPatients(searchTerm, 0);
   };
 
-  const handleStartInteraction = (patientId: string) => {
-    setTargetPatientId(patientId);
-    setModalInitialStep("lookup");
-    setInteractionModalOpen(true);
+  const openEdit = (pat: Patient) => {
+    setEditingPatient(pat);
+    setEditForm({
+      full_name: pat.full_name,
+      phone_number: pat.phone_number,
+      email: pat.email || "",
+      address: pat.address || "",
+    });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPatient) return;
+    setIsSavingEdit(true);
+    try {
+      await apiClient.patch(`/patients/${editingPatient.id}`, {
+        full_name: editForm.full_name.trim(),
+        phone_number: editForm.phone_number.trim(),
+        email: editForm.email.trim() || undefined,
+        address: editForm.address.trim() || undefined,
+      });
+      showToast("Patient updated", "success");
+      setEditingPatient(null);
+      loadPatients(searchTerm, offset);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update patient", "error");
+    } finally {
+      setIsSavingEdit(false);
+    }
   };
 
   return (
-    <ProtectedRoute>
-      <AppShell>
-        <div className="space-y-5 max-w-7xl mx-auto">
-          {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
-            <div>
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-slate-700" />
-                <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                  Patients
-                </h1>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Search and manage patients.
-              </p>
-            </div>
-
-            <button
-              onClick={() => {
-                setTargetPatientId(undefined);
-                setModalInitialStep("create_patient");
-                setInteractionModalOpen(true);
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Patient</span>
-            </button>
+    <div className="space-y-5 max-w-7xl mx-auto">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+        <div>
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-slate-700" />
+            <h1 className="text-base font-semibold tracking-tight text-slate-900">Patients</h1>
           </div>
-
-          {/* Search bar */}
-          <div className="bg-white p-3 rounded-md border border-slate-200 shadow-xs">
-            <form onSubmit={handleSearchSubmit} className="flex items-center gap-2.5">
-              <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search by name, phone, or account #..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-normal text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 transition"
-                />
-              </div>
-              <button
-                type="submit"
-                className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs transition"
-              >
-                Search
-              </button>
-            </form>
-          </div>
-
-          {/* Patients Table */}
-          <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
-                    <th className="py-2.5 px-3">Name</th>
-                    <th className="py-2.5 px-3">Account #</th>
-                    <th className="py-2.5 px-3">Phone</th>
-                    <th className="py-2.5 px-3">Facility</th>
-                    <th className="py-2.5 px-3">Email</th>
-                    <th className="py-2.5 px-3">Added</th>
-                    <th className="py-2.5 px-3 text-center">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-800">
-                  {isLoading ? (
-                    <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-400">
-                        Loading patients...
-                      </td>
-                    </tr>
-                  ) : patients.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-400">
-                        No patients found.
-                      </td>
-                    </tr>
-                  ) : (
-                    patients.map((pat) => (
-                      <tr key={pat.id} className="hover:bg-slate-50 transition">
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">
-                          {pat.full_name}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-600">
-                          {pat.account_number_masked || "—"}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums">{pat.phone_number}</td>
-                        <td className="py-2.5 px-3 text-slate-600">{pat.practice_name || "—"}</td>
-                        <td className="py-2.5 px-3 text-slate-500">{pat.email || "—"}</td>
-                        <td className="py-2.5 px-3 text-slate-500 font-mono tabular-nums">
-                          {pat.created_at ? pat.created_at.split("T")[0] : "—"}
-                        </td>
-                        <td className="py-2.5 px-3 text-center">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              onClick={() => handleOpenPatientHistory(pat)}
-                              className="px-2 py-1 border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 transition"
-                            >
-                              <Eye className="w-3 h-3 text-slate-500" />
-                              <span>History</span>
-                            </button>
-                            <button
-                              onClick={() => handleStartInteraction(pat.id)}
-                              className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-medium inline-flex items-center gap-1 transition shadow-xs"
-                            >
-                              <PhoneCall className="w-3 h-3" />
-                              <span>Log Interaction</span>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <p className="text-xs text-slate-500 mt-0.5">Search and manage patients.</p>
         </div>
 
-        {/* PATIENT INTERACTION HISTORY MODAL */}
-        {selectedPatient && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
-            <div className="w-full max-w-2xl bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden my-6">
-              <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white border-b border-slate-800">
-                <div>
-                  <h3 className="text-xs font-semibold">
-                    Interaction History: {selectedPatient.full_name}
-                  </h3>
-                  <p className="text-[11px] text-slate-400 font-mono tabular-nums">
-                    Phone: {selectedPatient.phone_number} {selectedPatient.account_number_masked && `• Account: ${selectedPatient.account_number_masked}`}
-                  </p>
-                </div>
-                <button
-                  onClick={() => setSelectedPatient(null)}
-                  className="w-7 h-7 rounded-md hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+        <button
+          onClick={() => openInteractionModal({ initialStep: "create_patient" })}
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs transition"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Add Patient</span>
+        </button>
+      </div>
 
-              <div className="p-4 max-h-[460px] overflow-y-auto divide-y divide-slate-100">
-                {isHistoryLoading ? (
-                  <div className="py-10 text-center text-slate-500 text-xs">
-                    Loading interaction history...
-                  </div>
-                ) : patientHistory.length === 0 ? (
-                  <div className="py-10 text-center text-slate-400 text-xs">
-                    No recorded interactions for this patient.
-                  </div>
+      {/* Search bar */}
+      <div className="bg-white p-3 rounded-md border border-slate-200 shadow-xs">
+        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search by name, phone, or account #..."
+              value={searchTerm}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setOffset(0);
+              }}
+              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-normal text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 transition"
+            />
+          </div>
+          <button
+            type="submit"
+            className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs transition"
+          >
+            Search
+          </button>
+        </form>
+      </div>
+
+      {/* Patients Table */}
+      <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
+                <th className="py-2.5 px-3">Name</th>
+                <th className="py-2.5 px-3">Account #</th>
+                <th className="py-2.5 px-3">Phone</th>
+                <th className="py-2.5 px-3">Facility</th>
+                <th className="py-2.5 px-3">Email</th>
+                <th className="py-2.5 px-3">Added</th>
+                <th className="py-2.5 px-3 text-center">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-800">
+              {isLoading ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                    Loading patients...
+                  </td>
+                </tr>
+              ) : patients.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                    No patients found.
+                  </td>
+                </tr>
+              ) : (
+                patients.map((pat) => (
+                  <tr key={pat.id} className="hover:bg-slate-50 transition">
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">{pat.full_name}</td>
+                    <td className="py-2.5 px-3 font-mono text-slate-600">{pat.account_number_masked || "—"}</td>
+                    <td className="py-2.5 px-3 font-mono tabular-nums">{pat.phone_number}</td>
+                    <td className="py-2.5 px-3 text-slate-600">{pat.practice_name || "—"}</td>
+                    <td className="py-2.5 px-3 text-slate-500">{pat.email || "—"}</td>
+                    <td className="py-2.5 px-3 text-slate-500 font-mono tabular-nums">
+                      {pat.created_at ? pat.created_at.split("T")[0] : "—"}
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => openEdit(pat)}
+                          title="Edit patient"
+                          className="p-1 border border-slate-200 hover:bg-slate-100 rounded text-slate-600 transition"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => handleOpenPatientHistory(pat)}
+                          className="px-2 py-1 border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 transition"
+                        >
+                          <Eye className="w-3 h-3 text-slate-500" />
+                          <span>History</span>
+                        </button>
+                        <button
+                          onClick={() => openInteractionModal({ patientId: pat.id })}
+                          className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-medium inline-flex items-center gap-1 transition shadow-xs"
+                        >
+                          <PhoneCall className="w-3 h-3" />
+                          <span>Log Interaction</span>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination */}
+        {(offset > 0 || hasMore) && (
+          <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+            <span className="font-mono tabular-nums">
+              Showing {offset + 1}–{offset + patients.length}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                disabled={offset === 0}
+                onClick={() => setOffset(Math.max(offset - PAGE_SIZE, 0))}
+                className="px-2.5 py-1 border border-slate-200 rounded bg-white hover:bg-slate-100 disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                disabled={!hasMore}
+                onClick={() => setOffset(offset + PAGE_SIZE)}
+                className="px-2.5 py-1 border border-slate-200 rounded bg-white hover:bg-slate-100 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* PATIENT HISTORY & APPOINTMENTS MODAL */}
+      {selectedPatient && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden my-6">
+            <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white border-b border-slate-800">
+              <div>
+                <h3 className="text-xs font-semibold">{selectedPatient.full_name}</h3>
+                <p className="text-[11px] text-slate-400 font-mono tabular-nums">
+                  {selectedPatient.phone_number}{" "}
+                  {selectedPatient.account_number_masked && `• ${selectedPatient.account_number_masked}`}
+                </p>
+              </div>
+              <button
+                onClick={() => setSelectedPatient(null)}
+                className="w-7 h-7 rounded-md hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex border-b border-slate-200 bg-slate-50 px-4 text-xs">
+              <button
+                onClick={() => setHistoryTab("interactions")}
+                className={`px-3 py-2 font-medium border-b-2 transition ${
+                  historyTab === "interactions"
+                    ? "border-blue-600 text-blue-600"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                Interactions ({patientHistory.length})
+              </button>
+              <button
+                onClick={() => setHistoryTab("appointments")}
+                className={`px-3 py-2 font-medium border-b-2 transition flex items-center gap-1.5 ${
+                  historyTab === "appointments"
+                    ? "border-blue-600 text-blue-600"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                <Calendar className="w-3 h-3" />
+                <span>Appointments ({patientAppointments.length})</span>
+              </button>
+            </div>
+
+            <div className="p-4 max-h-[440px] overflow-y-auto divide-y divide-slate-100">
+              {isHistoryLoading ? (
+                <div className="py-10 text-center text-slate-500 text-xs">Loading...</div>
+              ) : historyTab === "interactions" ? (
+                patientHistory.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400 text-xs">No interactions logged.</div>
                 ) : (
                   patientHistory.map((item) => (
                     <div key={item.id} className="py-2.5 space-y-1">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className={`text-[10px] font-medium px-1.5 py-0.2 rounded border ${
-                            item.is_production_credited
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : "bg-slate-100 text-slate-600 border-slate-200"
-                          }`}>
+                          <span
+                            className={`text-[10px] font-medium px-1.5 py-0.2 rounded border ${
+                              item.is_production_credited
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
+                          >
                             Credit: {item.credit_value}
                           </span>
                           <span className="text-xs font-semibold text-slate-900">
                             Attempt #{item.attempt_number} • {item.call_direction}
                           </span>
-                          <span className="text-xs text-slate-500 font-mono tabular-nums">
-                            ({item.work_date})
-                          </span>
+                          <span className="text-xs text-slate-500 font-mono tabular-nums">({item.work_date})</span>
                         </div>
                         <span className="text-[10px] font-mono text-slate-400 tabular-nums">
                           {new Date(item.interaction_timestamp).toLocaleTimeString()}
                         </span>
                       </div>
-
                       <div className="text-xs font-medium text-blue-700">
-                        Outcome: {item.call_outcome} {item.employee_name && `• Recorded by: ${item.employee_name}`}
+                        {item.call_outcome} {item.employee_name && `• ${item.employee_name}`}
                       </div>
-
-                      <p className="text-xs text-slate-600 italic bg-slate-50 p-2 rounded border border-slate-200">
-                        &quot;{item.notes}&quot;
+                      <p className="text-xs text-slate-600 bg-slate-50 p-2 rounded border border-slate-200">
+                        {item.notes}
                       </p>
-
-                      {!item.is_production_credited && item.credit_reason && (
-                        <div className="text-[11px] text-amber-800 bg-amber-50 p-1.5 rounded border border-amber-200">
-                          Non-Credit Reason: {item.credit_reason}
-                        </div>
-                      )}
                     </div>
                   ))
-                )}
-              </div>
+                )
+              ) : patientAppointments.length === 0 ? (
+                <div className="py-10 text-center text-slate-400 text-xs">No appointments recorded.</div>
+              ) : (
+                patientAppointments.map((appt) => (
+                  <div key={appt.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-slate-900 font-mono tabular-nums">
+                        {appt.appointment_date} {appt.appointment_time && `at ${appt.appointment_time}`}
+                      </div>
+                      {appt.practice_name && <div className="text-slate-500 text-[11px]">{appt.practice_name}</div>}
+                      {appt.notes && <p className="text-slate-600 text-[11px] mt-1">{appt.notes}</p>}
+                    </div>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                      {appt.appointment_status}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
 
-              <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end">
-                <button
-                  onClick={() => setSelectedPatient(null)}
-                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-md shadow-xs"
-                >
-                  Close
-                </button>
-              </div>
+            <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                onClick={() => setSelectedPatient(null)}
+                className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-md shadow-xs"
+              >
+                Close
+              </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        <InteractionModal
-          isOpen={interactionModalOpen}
-          onClose={() => {
-            setInteractionModalOpen(false);
-            setTargetPatientId(undefined);
-            setModalInitialStep("lookup");
-          }}
-          preselectedPatientId={targetPatientId}
-          initialStep={modalInitialStep}
-          onSuccess={loadPatients}
-        />
+      {/* EDIT PATIENT MODAL */}
+      {editingPatient && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <form
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-md bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden"
+          >
+            <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
+              <h3 className="font-semibold text-xs">Edit Patient</h3>
+              <button type="button" onClick={() => setEditingPatient(null)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="font-medium block mb-1">Full Name *</label>
+                <input
+                  required
+                  type="text"
+                  value={editForm.full_name}
+                  onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })}
+                  className="w-full p-1.5 border border-slate-300 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="font-medium block mb-1">Phone *</label>
+                <input
+                  required
+                  type="text"
+                  value={editForm.phone_number}
+                  onChange={(e) => setEditForm({ ...editForm, phone_number: e.target.value })}
+                  className="w-full p-1.5 border border-slate-300 rounded-md font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium block mb-1">Email</label>
+                <input
+                  type="email"
+                  value={editForm.email}
+                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                  className="w-full p-1.5 border border-slate-300 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="font-medium block mb-1">Address</label>
+                <input
+                  type="text"
+                  value={editForm.address}
+                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                  className="w-full p-1.5 border border-slate-300 rounded-md"
+                />
+              </div>
+            </div>
+            <div className="p-3 bg-slate-50 border-t flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingPatient(null)}
+                className="px-3 py-1.5 border border-slate-300 rounded-md text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingEdit}
+                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-md text-xs font-medium"
+              >
+                {isSavingEdit ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function PatientsPage() {
+  return (
+    <ProtectedRoute>
+      <AppShell>
+        <PatientsContent />
       </AppShell>
     </ProtectedRoute>
   );

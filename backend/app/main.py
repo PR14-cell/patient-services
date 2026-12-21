@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.deps import validate_csrf
 from app.api.v1.router import api_router
-from app.core.config import settings
+from app.core.config import settings, validate_production_secrets
 from app.core.logging import setup_logging
 from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
 from app.db.base import Base
@@ -21,15 +21,20 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Initializing Patient Services Operations Hub (%s)...", settings.APP_ENV)
+    validate_production_secrets(settings)
     try:
         # Create tables and seed permissions on startup
-        async with async_engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        if settings.APP_ENV.lower() != "production" or "sqlite" in settings.DATABASE_URL:
+            async with async_engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
 
         async with AsyncSessionLocal() as session:
             await seed_roles_and_permissions(session)
         logger.info("Database schemas and roles successfully initialized.")
     except Exception as exc:
+        if settings.APP_ENV.lower() == "production":
+            logger.error("Startup database initialization failed in production: %s", str(exc))
+            raise
         logger.warning("Startup database check notice: %s", str(exc))
 
     yield

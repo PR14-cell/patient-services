@@ -94,11 +94,8 @@ def validate_csrf(request: Request) -> None:
         if cookie_session:
             csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
             csrf_header = request.headers.get(CSRF_HEADER_NAME)
-            req_with = request.headers.get("x-requested-with")
 
             if csrf_cookie and csrf_header and csrf_cookie == csrf_header:
-                return
-            if req_with and req_with.lower() == "xmlhttprequest":
                 return
 
             raise HTTPException(

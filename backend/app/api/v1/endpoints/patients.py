@@ -84,6 +84,7 @@ def _build_patient_search_conditions(term: str) -> list:
 async def list_patients(
     q: Optional[str] = Query(None, description="Optional search term"),
     limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("patients:read")),
 ):
@@ -96,7 +97,7 @@ async def list_patients(
     if q and q.strip():
         stmt = stmt.where(or_(*_build_patient_search_conditions(q)))
 
-    stmt = stmt.order_by(Patient.created_at.desc()).limit(limit)
+    stmt = stmt.order_by(Patient.created_at.desc()).offset(offset).limit(limit)
     patients = (await db.execute(stmt)).scalars().all()
     return [_to_patient_read(p) for p in patients]
 
@@ -314,3 +315,71 @@ async def get_patient(
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
     return _to_patient_read(patient)
+
+
+@router.patch("/{id}", response_model=PatientRead, summary="Update Patient")
+async def update_patient(
+    id: uuid.UUID,
+    patient_in: PatientUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("patients:create")),
+):
+    stmt = select(Patient).options(selectinload(Patient.practice)).where(Patient.id == id)
+    patient = (await db.execute(stmt)).scalar_one_or_none()
+    if not patient:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+
+    updated_fields = []
+    if patient_in.full_name is not None and patient_in.full_name.strip():
+        patient.full_name = patient_in.full_name.strip()
+        updated_fields.append("full_name")
+    if patient_in.phone_number is not None and patient_in.phone_number.strip():
+        digits = re.sub(r"\D", "", patient_in.phone_number)
+        if len(digits) < 10:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Phone number must contain at least 10 digits.")
+        patient.phone_number = normalize_phone_number(patient_in.phone_number)
+        updated_fields.append("phone_number")
+    if patient_in.email is not None:
+        patient.email = patient_in.email
+        updated_fields.append("email")
+    if patient_in.address is not None:
+        patient.address = patient_in.address.strip() or None
+        updated_fields.append("address")
+    if patient_in.city is not None:
+        patient.city = patient_in.city.strip() or None
+        updated_fields.append("city")
+    if patient_in.state is not None:
+        patient.state = patient_in.state.strip() or None
+        updated_fields.append("state")
+    if patient_in.zip_code is not None:
+        patient.zip_code = patient_in.zip_code.strip() or None
+        updated_fields.append("zip_code")
+    if patient_in.account_number is not None:
+        raw_acc = patient_in.account_number.strip()
+        if raw_acc:
+            patient.account_number_encrypted = encrypt_field(raw_acc)
+            patient.account_number_bindex = compute_blind_index(raw_acc)
+            patient.account_number_last4 = raw_acc[-4:] if len(raw_acc) >= 4 else raw_acc
+        else:
+            patient.account_number_encrypted = None
+            patient.account_number_bindex = None
+            patient.account_number_last4 = None
+        updated_fields.append("account_number")
+    if patient_in.is_active is not None:
+        patient.is_active = patient_in.is_active
+        updated_fields.append("is_active")
+
+    await record_audit_event(
+        db=db,
+        action="PATIENT_UPDATED",
+        entity_type="Patient",
+        entity_id=str(patient.id),
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"updated_fields": updated_fields},
+    )
+    await db.commit()
+    reloaded = (await db.execute(select(Patient).options(selectinload(Patient.practice)).where(Patient.id == id))).scalar_one()
+    return _to_patient_read(reloaded)

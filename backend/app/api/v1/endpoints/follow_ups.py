@@ -1,17 +1,18 @@
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_client_ip, get_current_active_user
 from app.db.session import get_db
 from app.models.follow_up import FollowUpTask
+from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
 from app.models.user import User
-from app.permissions.rbac import require_permission
+from app.permissions.rbac import get_user_permissions, require_permission
 from app.schemas.follow_up import FollowUpQueueResponse, FollowUpTaskCreate, FollowUpTaskRead
 from app.services.audit_service import record_audit_event
 from app.services.interaction_service import get_current_work_date
@@ -19,20 +20,17 @@ from app.services.interaction_service import get_current_work_date
 router = APIRouter(prefix="/follow-ups", tags=["Follow-up & Callback Queue"])
 
 
-def _to_task_read(t: FollowUpTask) -> FollowUpTaskRead:
+def _to_task_read(
+    t: FollowUpTask,
+    latest_interaction: Optional[PatientInteraction] = None,
+) -> FollowUpTaskRead:
     p = t.patient
     masked = f"***-**-{p.account_number_last4}" if p and p.account_number_last4 else None
     assigned_name = t.assigned_user.full_name if t.assigned_user else "Unassigned"
 
-    # Grab last interaction from patient if loaded
-    last_date = None
-    last_outcome = None
-    last_attempt = None
-    if p and p.interactions:
-        latest = p.interactions[0]
-        last_date = latest.work_date
-        last_outcome = latest.call_outcome
-        last_attempt = latest.attempt_number
+    last_date = latest_interaction.work_date if latest_interaction else None
+    last_outcome = latest_interaction.call_outcome if latest_interaction else None
+    last_attempt = latest_interaction.attempt_number if latest_interaction else None
 
     return FollowUpTaskRead(
         id=t.id,
@@ -64,6 +62,7 @@ def _to_task_read(t: FollowUpTask) -> FollowUpTaskRead:
 async def get_follow_up_queue(
     assigned_user_id: Optional[uuid.UUID] = Query(None),
     practice_id: Optional[uuid.UUID] = Query(None),
+    scope: str = Query("mine", pattern="^(mine|team|all)$"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("followups:read")),
 ):
@@ -74,30 +73,67 @@ async def get_follow_up_queue(
     3. Upcoming tasks (due_date > today)
     """
     today = get_current_work_date()
-    target_user = assigned_user_id or current_user.id
+    perms = get_user_permissions(current_user)
+    can_view_all = "production:read:team" in perms or "production:read:all" in perms or "followups:manage" in perms
 
     stmt = (
         select(FollowUpTask)
         .options(
-            selectinload(FollowUpTask.patient).selectinload(Patient.interactions),
+            selectinload(FollowUpTask.patient),
             selectinload(FollowUpTask.assigned_user),
         )
-        .where(
-            FollowUpTask.status == "Pending",
-            FollowUpTask.assigned_user_id == target_user,
-        )
+        .where(FollowUpTask.status == "Pending")
     )
+
+    if assigned_user_id and can_view_all:
+        stmt = stmt.where(FollowUpTask.assigned_user_id == assigned_user_id)
+    elif scope in ("team", "all") and can_view_all:
+        pass
+    else:
+        stmt = stmt.where(FollowUpTask.assigned_user_id == current_user.id)
+
     if practice_id:
         stmt = stmt.where(FollowUpTask.practice_id == practice_id)
 
     tasks = (await db.execute(stmt)).scalars().all()
+
+    # Fetch only the latest interaction per patient in one lightweight query
+    latest_by_patient: Dict[uuid.UUID, PatientInteraction] = {}
+    patient_ids = list({t.patient_id for t in tasks if t.patient_id})
+    if patient_ids:
+        subq = (
+            select(
+                PatientInteraction.patient_id,
+                PatientInteraction.work_date,
+                PatientInteraction.call_outcome,
+                PatientInteraction.attempt_number,
+                func.row_number()
+                .over(
+                    partition_by=PatientInteraction.patient_id,
+                    order_by=PatientInteraction.interaction_timestamp.desc(),
+                )
+                .label("rn"),
+            )
+            .where(PatientInteraction.patient_id.in_(patient_ids))
+            .subquery()
+        )
+        latest_rows = (
+            await db.execute(select(subq).where(subq.c.rn == 1))
+        ).all()
+        for r in latest_rows:
+            latest_by_patient[r.patient_id] = PatientInteraction(
+                patient_id=r.patient_id,
+                work_date=r.work_date,
+                call_outcome=r.call_outcome,
+                attempt_number=r.attempt_number,
+            )
 
     overdue = []
     due_today = []
     upcoming = []
 
     for t in tasks:
-        item = _to_task_read(t)
+        item = _to_task_read(t, latest_by_patient.get(t.patient_id))
         if t.due_date < today:
             overdue.append(item)
         elif t.due_date == today:
@@ -150,3 +186,36 @@ async def cancel_follow_up_task(
     )
     await db.commit()
     return {"status": "success", "message": "Follow-up task cancelled."}
+
+
+@router.patch("/{id}/reassign", summary="Reassign Follow-up Task")
+async def reassign_follow_up_task(
+    id: uuid.UUID,
+    assigned_user_id: uuid.UUID = Query(...),
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("followups:manage")),
+):
+    task = (await db.execute(select(FollowUpTask).where(FollowUpTask.id == id))).scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Follow-up task not found.")
+
+    target_user = (await db.execute(select(User).where(User.id == assigned_user_id, User.is_active.is_(True)))).scalar_one_or_none()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target user not found or inactive.")
+
+    prev_user_id = task.assigned_user_id
+    task.assigned_user_id = target_user.id
+
+    await record_audit_event(
+        db=db,
+        action="FOLLOW_UP_TASK_REASSIGNED",
+        entity_type="FollowUpTask",
+        entity_id=str(task.id),
+        user_id=current_user.id,
+        ip_address=get_client_ip(request) if request else None,
+        request_id=getattr(request.state, "request_id", None) if request and hasattr(request, "state") else None,
+        new_values={"previous_user_id": str(prev_user_id), "new_user_id": str(target_user.id)},
+    )
+    await db.commit()
+    return {"status": "success", "assigned_user_id": str(target_user.id), "assigned_user_name": target_user.full_name}

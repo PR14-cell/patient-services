@@ -1,25 +1,30 @@
 from typing import List
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_client_ip
 from app.db.session import get_db
 from app.models.organization import Organization
 from app.models.practice import Practice
 from app.models.user import User
 from app.permissions.rbac import require_permission
 from app.schemas.practice import PracticeCreate, PracticeRead, PracticeUpdate
+from app.services.audit_service import record_audit_event
 
 router = APIRouter(prefix="/practices", tags=["Practices"])
 
 
 @router.get("", response_model=List[PracticeRead], summary="List Practices")
 async def list_practices(
+    include_inactive: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("practices:read")),
 ):
-    stmt = select(Practice).where(Practice.is_active.is_(True)).order_by(Practice.name.asc())
+    stmt = select(Practice).order_by(Practice.name.asc())
+    if not include_inactive:
+        stmt = stmt.where(Practice.is_active.is_(True))
     practices = (await db.execute(stmt)).scalars().all()
     return practices
 
@@ -53,3 +58,41 @@ async def create_practice(
     await db.commit()
     await db.refresh(new_practice)
     return new_practice
+
+
+@router.patch("/{id}", response_model=PracticeRead, summary="Update Practice")
+async def update_practice(
+    id: uuid.UUID,
+    practice_in: PracticeUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("practices:manage")),
+):
+    practice = (await db.execute(select(Practice).where(Practice.id == id))).scalar_one_or_none()
+    if not practice:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Practice not found.")
+
+    if practice_in.name is not None:
+        practice.name = practice_in.name.strip()
+    if practice_in.contact_person is not None:
+        practice.contact_person = practice_in.contact_person.strip() or None
+    if practice_in.phone is not None:
+        practice.phone = practice_in.phone.strip() or None
+    if practice_in.email is not None:
+        practice.email = practice_in.email.strip() or None
+    if practice_in.is_active is not None:
+        practice.is_active = practice_in.is_active
+
+    await record_audit_event(
+        db=db,
+        action="PRACTICE_UPDATED",
+        entity_type="Practice",
+        entity_id=str(practice.id),
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"name": practice.name, "is_active": practice.is_active},
+    )
+    await db.commit()
+    await db.refresh(practice)
+    return practice

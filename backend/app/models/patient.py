@@ -36,18 +36,18 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     interactions: Mapped[List["PatientInteraction"]] = relationship(
         "PatientInteraction",
         back_populates="patient",
-        cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="PatientInteraction.interaction_timestamp.desc()",
     )
     follow_up_tasks: Mapped[List["FollowUpTask"]] = relationship(
         "FollowUpTask",
         back_populates="patient",
-        cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="FollowUpTask.due_date.asc()",
     )
     appointments: Mapped[List["Appointment"]] = relationship(
         "Appointment",
         back_populates="patient",
-        cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="Appointment.appointment_date.asc()",
     )

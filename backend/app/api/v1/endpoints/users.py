@@ -1,16 +1,19 @@
+from datetime import datetime, timezone
 from typing import List
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.deps import get_client_ip
 from app.core.security import hash_password, validate_password_strength
 from app.db.session import get_db
 from app.models.rbac import Role
-from app.models.user import User
+from app.models.user import User, UserSession
 from app.permissions.rbac import get_user_permissions, require_permission
 from app.schemas.user import RoleSummary, UserCreate, UserRead, UserUpdate
+from app.services.audit_service import record_audit_event
 
 router = APIRouter(prefix="/users", tags=["User Management"])
 
@@ -53,6 +56,7 @@ async def list_users(
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED, summary="Create User")
 async def create_user(
     user_in: UserCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("users:manage")),
 ):
@@ -81,6 +85,18 @@ async def create_user(
         roles=list(role_objs),
     )
     db.add(new_user)
+    await db.flush()
+    await record_audit_event(
+        db=db,
+        action="USER_CREATED",
+        entity_type="User",
+        entity_id=str(new_user.id),
+        user_id=current_user.id,
+        target_user_id=new_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"email": clean_email, "roles": user_in.role_names},
+    )
     await db.commit()
 
     reloaded = (
@@ -97,6 +113,7 @@ async def create_user(
 async def update_user(
     id: uuid.UUID,
     user_in: UserUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("users:manage")),
 ):
@@ -111,7 +128,19 @@ async def update_user(
         user.employee_code = user_in.employee_code.strip()
     if user_in.team_id is not None:
         user.team_id = user_in.team_id
+
+    deactivated = False
     if user_in.is_active is not None:
+        if user.is_active and not user_in.is_active:
+            if user.id == current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="You cannot deactivate your own account.",
+                )
+            deactivated = True
+            user.deactivated_at = datetime.now(timezone.utc)
+        elif not user.is_active and user_in.is_active:
+            user.deactivated_at = None
         user.is_active = user_in.is_active
 
     if user_in.role_names is not None:
@@ -120,6 +149,32 @@ async def update_user(
         ).scalars().all()
         user.roles = list(role_objs)
 
+    if deactivated:
+        # Immediately revoke all active sessions for the deactivated user
+        await db.execute(
+            update(UserSession)
+            .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+            .values(
+                revoked_at=datetime.now(timezone.utc),
+                revocation_reason="Account deactivated by administrator",
+            )
+        )
+
+    await record_audit_event(
+        db=db,
+        action="USER_DEACTIVATED" if deactivated else "USER_UPDATED",
+        entity_type="User",
+        entity_id=str(user.id),
+        user_id=current_user.id,
+        target_user_id=user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={
+            "full_name": user.full_name,
+            "is_active": user.is_active,
+            "roles": [r.name for r in user.roles],
+        },
+    )
     await db.commit()
     reloaded = (
         await db.execute(

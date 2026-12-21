@@ -32,7 +32,7 @@ async def get_organization(
     org = (await db.execute(org_stmt)).scalar_one_or_none()
 
     name = "Patient Services Hub"
-    subtitle = "Healthcare Operations & Production Portal"
+    subtitle = ""
     logo = None
     phone = None
     email = None
@@ -90,7 +90,7 @@ async def update_organization_branding(
         org_settings = OrganizationSettings(
             organization_id=org.id if org else None,
             organization_name=update_in.organization_name or (org.name if org else "Patient Services Hub"),
-            organization_subtitle=update_in.organization_subtitle or "Healthcare Operations & Production Portal",
+            organization_subtitle=update_in.organization_subtitle or "",
             logo_url=update_in.logo_url,
         )
         db.add(org_settings)

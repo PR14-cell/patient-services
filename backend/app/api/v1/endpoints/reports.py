@@ -1,7 +1,8 @@
+import asyncio
 from datetime import date
 from typing import Optional
 import uuid
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -20,6 +21,8 @@ from app.services.export_service import (
 from app.services.interaction_service import get_current_work_date
 
 router = APIRouter(prefix="/reports", tags=["Reports & Excel Exports"])
+
+MAX_EXPORT_ROWS = 10000
 
 
 @router.get("/export/interactions", summary="Export Full Interaction History (.xlsx)")
@@ -64,8 +67,15 @@ async def export_interaction_history(
     if call_outcome:
         stmt = stmt.where(PatientInteraction.call_outcome == call_outcome)
 
-    interactions = (await db.execute(stmt)).scalars().all()
-    excel_stream = generate_interaction_history_excel(interactions)
+    interactions = (await db.execute(stmt.limit(MAX_EXPORT_ROWS + 1))).scalars().all()
+    if len(interactions) > MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Export exceeds {MAX_EXPORT_ROWS:,} rows. Narrow the date range or add filters.",
+        )
+    excel_stream = await asyncio.to_thread(
+        generate_interaction_history_excel, interactions, can_export_all
+    )
 
     filename = f"interaction_history_{get_current_work_date().strftime('%Y%m%d')}.xlsx"
     return Response(
@@ -112,8 +122,13 @@ async def export_daily_production(
     if team_id and can_export_all:
         stmt = stmt.join(User, ProductionLedger.credited_employee_id == User.id).where(User.team_id == team_id)
 
-    ledgers = (await db.execute(stmt)).scalars().all()
-    excel_stream = generate_daily_production_excel(ledgers)
+    ledgers = (await db.execute(stmt.limit(MAX_EXPORT_ROWS + 1))).scalars().all()
+    if len(ledgers) > MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Export exceeds {MAX_EXPORT_ROWS:,} rows. Narrow the date range or add filters.",
+        )
+    excel_stream = await asyncio.to_thread(generate_daily_production_excel, ledgers)
 
     filename = f"daily_production_{get_current_work_date().strftime('%Y%m%d')}.xlsx"
     return Response(

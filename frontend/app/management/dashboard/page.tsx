@@ -5,6 +5,8 @@ import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
 import { useOrganization } from "@/features/organization/OrganizationContext";
+import { DateRangePresets } from "@/components/ui/DateRangePresets";
+import { showToast } from "@/lib/toast";
 import {
   Users,
   Building2,
@@ -25,6 +27,16 @@ interface DailySummary {
   unique_patients_worked: number;
   patient_level_production_credits: number;
   non_creditable_additional_interactions: number;
+  incoming_calls?: number;
+  outgoing_calls?: number;
+  appointments_booked?: number;
+  appointments_confirmed?: number;
+  cancellations?: number;
+  rescheduled?: number;
+  voicemails?: number;
+  callbacks_logged?: number;
+  others?: number;
+  period_days?: number;
   target_value?: number;
   target_percentage?: number;
 }
@@ -78,6 +90,11 @@ export default function ManagementDashboardPage() {
   const [drilldownInteractions, setDrilldownInteractions] = useState<InteractionDetail[]>([]);
   const [isDrilldownLoading, setIsDrilldownLoading] = useState(false);
 
+  // Inline production credit reassignment
+  const [reassigningId, setReassigningId] = useState<string | null>(null);
+  const [reassignTargetEmp, setReassignTargetEmp] = useState("");
+  const [reassignReason, setReassignReason] = useState("");
+
   // Update dates if currentWorkDate updates initially
   useEffect(() => {
     if (currentWorkDate) {
@@ -97,12 +114,34 @@ export default function ManagementDashboardPage() {
         `/production/management/metrics?${params.toString()}`
       );
       setData(res);
-    } catch {
-      // Fallback
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load production metrics", "error");
     } finally {
       setIsLoading(false);
     }
   }, [startDate, endDate]);
+
+  const handleReassignCredit = async (interactionId: string) => {
+    if (!reassignTargetEmp || reassignReason.trim().length < 5) {
+      showToast("Select an employee and enter a reason (min 5 chars)", "error");
+      return;
+    }
+    try {
+      await apiClient.post("/production/correct", {
+        interaction_id: interactionId,
+        new_employee_id: reassignTargetEmp,
+        reason: reassignReason.trim(),
+      });
+      showToast("Production credit reassigned", "success");
+      setReassigningId(null);
+      setReassignTargetEmp("");
+      setReassignReason("");
+      loadManagementData();
+      if (drilldownEmployee) handleOpenDrilldown(drilldownEmployee);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to reassign credit", "error");
+    }
+  };
 
   useEffect(() => {
     loadManagementData();
@@ -156,49 +195,61 @@ export default function ManagementDashboardPage() {
       <AppShell>
         <div className="space-y-5 max-w-7xl mx-auto">
           {/* Header Controls */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
-            <div>
-              <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-slate-700" />
-                <h1 className="text-base font-semibold tracking-tight text-slate-900">
-                  Dashboard
-                </h1>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {organizationName || "Patient Services Hub"} • Team activity and daily production
-              </p>
-            </div>
-
-            {/* Date Range Picker & Refresh */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 rounded-md border border-slate-200 text-xs font-medium text-slate-700">
-                <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                <span className="text-slate-500">From:</span>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
-                />
-                <span className="text-slate-400">–</span>
-                <span className="text-slate-500">To:</span>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
-                />
+          <div className="flex flex-col gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-slate-700" />
+                  <h1 className="text-base font-semibold tracking-tight text-slate-900">
+                    Dashboard
+                  </h1>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {organizationName || "Patient Services Hub"} • Team activity and daily production
+                </p>
               </div>
 
-              <button
-                onClick={loadManagementData}
-                disabled={isLoading}
-                className="p-1.5 border border-slate-200 hover:bg-slate-50 rounded-md text-slate-600 transition"
-                title="Refresh Matrix"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-              </button>
+              {/* Date Range Picker & Refresh */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 rounded-md border border-slate-200 text-xs font-medium text-slate-700">
+                  <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                  <span className="text-slate-500">From:</span>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
+                  />
+                  <span className="text-slate-400">–</span>
+                  <span className="text-slate-500">To:</span>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
+                  />
+                </div>
+
+                <button
+                  onClick={loadManagementData}
+                  disabled={isLoading}
+                  className="p-1.5 border border-slate-200 hover:bg-slate-50 rounded-md text-slate-600 transition"
+                  title="Refresh"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+                </button>
+              </div>
             </div>
+
+            <DateRangePresets
+              baseDate={currentWorkDate}
+              startDate={startDate}
+              endDate={endDate}
+              onChange={(s, e) => {
+                setStartDate(s);
+                setEndDate(e);
+              }}
+            />
           </div>
 
           {/* TEAM SUMMARY TILES */}
@@ -243,6 +294,21 @@ export default function ManagementDashboardPage() {
               <p className="text-[11px] text-slate-500 mt-0.5">Same-day repeats (0.00 credit)</p>
             </div>
           </div>
+
+          {/* OUTCOME BREAKDOWN STRIP */}
+          {summary && (
+            <div className="bg-white px-4 py-3 rounded-md border border-slate-200 shadow-xs flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+              <span className="font-semibold text-slate-700">Outcomes:</span>
+              <span className="text-slate-600">In <strong className="font-mono tabular-nums text-slate-900">{summary.incoming_calls ?? 0}</strong> / Out <strong className="font-mono tabular-nums text-slate-900">{summary.outgoing_calls ?? 0}</strong></span>
+              <span className="text-slate-600">Voicemail <strong className="font-mono tabular-nums text-slate-900">{summary.voicemails ?? 0}</strong></span>
+              <span className="text-slate-600">Confirmed <strong className="font-mono tabular-nums text-slate-900">{summary.appointments_confirmed ?? 0}</strong></span>
+              <span className="text-slate-600">Booked <strong className="font-mono tabular-nums text-emerald-700">{summary.appointments_booked ?? 0}</strong></span>
+              <span className="text-slate-600">Rescheduled <strong className="font-mono tabular-nums text-blue-700">{summary.rescheduled ?? 0}</strong></span>
+              <span className="text-slate-600">Cancelled <strong className="font-mono tabular-nums text-red-600">{summary.cancellations ?? 0}</strong></span>
+              <span className="text-slate-600">Callback <strong className="font-mono tabular-nums text-amber-700">{summary.callbacks_logged ?? 0}</strong></span>
+              <span className="text-slate-600">Others <strong className="font-mono tabular-nums text-slate-900">{summary.others ?? 0}</strong></span>
+            </div>
+          )}
 
           {/* EMPLOYEE PRODUCTION TABLE */}
           <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
@@ -403,6 +469,66 @@ export default function ManagementDashboardPage() {
                       {!item.is_production_credited && item.credit_reason && (
                         <div className="text-[11px] text-amber-800 bg-amber-50 p-1.5 rounded border border-amber-200">
                           Non-Credit Reason: {item.credit_reason}
+                        </div>
+                      )}
+
+                      {item.is_production_credited && (
+                        <div className="pt-1">
+                          {reassigningId === item.id ? (
+                            <div className="p-2 bg-slate-50 border border-slate-200 rounded space-y-1.5 text-[11px]">
+                              <div className="flex flex-wrap gap-1.5">
+                                <select
+                                  value={reassignTargetEmp}
+                                  onChange={(e) => setReassignTargetEmp(e.target.value)}
+                                  className="px-2 py-1 border border-slate-300 rounded bg-white"
+                                >
+                                  <option value="">Select employee...</option>
+                                  {employees
+                                    .filter((e) => e.employee_id !== drilldownEmployee.employee_id)
+                                    .map((e) => (
+                                      <option key={e.employee_id} value={e.employee_id}>
+                                        {e.employee_name}
+                                      </option>
+                                    ))}
+                                </select>
+                                <input
+                                  type="text"
+                                  placeholder="Reason (min 5 chars)"
+                                  value={reassignReason}
+                                  onChange={(e) => setReassignReason(e.target.value)}
+                                  className="flex-1 min-w-[140px] px-2 py-1 border border-slate-300 rounded bg-white"
+                                />
+                              </div>
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReassigningId(null);
+                                    setReassignTargetEmp("");
+                                    setReassignReason("");
+                                  }}
+                                  className="px-2 py-0.5 border border-slate-200 rounded text-slate-600 bg-white"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleReassignCredit(item.id)}
+                                  className="px-2 py-0.5 rounded bg-blue-600 text-white font-medium"
+                                >
+                                  Confirm
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setReassigningId(item.id)}
+                              className="text-[11px] font-medium text-blue-600 hover:underline"
+                            >
+                              Reassign credit
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

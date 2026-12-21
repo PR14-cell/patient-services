@@ -26,13 +26,19 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
 
+    const csrfToken = req.headers.get("x-csrf-token") || req.cookies.get("csrf_token")?.value || "";
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      cookie: req.headers.get("cookie") || "",
+      "X-Requested-With": "XMLHttpRequest",
+    };
+    if (csrfToken) {
+      headers["X-CSRF-Token"] = csrfToken;
+    }
+
     const res = await fetch(`${BACKEND_URL}/api/v1/organization`, {
       method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        cookie: req.headers.get("cookie") || "",
-        "X-Requested-With": "XMLHttpRequest",
-      },
+      headers,
       body: JSON.stringify(body),
     });
 

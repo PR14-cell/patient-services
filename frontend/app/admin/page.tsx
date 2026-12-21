@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
+import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
 import {
@@ -19,7 +20,21 @@ import {
   Upload,
   Trash2,
   Image as ImageIcon,
+  Pencil,
+  ShieldAlert,
+  RefreshCw,
 } from "lucide-react";
+
+interface AuditLogItem {
+  id: string;
+  action: string;
+  entity_type: string;
+  entity_id?: string;
+  user_id?: string;
+  ip_address?: string;
+  created_at: string;
+  new_values?: Record<string, unknown>;
+}
 
 interface Practice {
   id: string;
@@ -67,13 +82,17 @@ export default function AdminPage() {
   const canManagePractices = hasPermission("practices:manage");
   const canManageTeams = hasPermission("teams:manage");
   const canManageTargets = hasPermission("production:targets:manage");
+  const canReadAudit = hasPermission("audit:read");
 
-  const [activeTab, setActiveTab] = useState<"organization" | "practices" | "teams" | "users" | "targets">("organization");
+  const [activeTab, setActiveTab] = useState<"organization" | "practices" | "teams" | "users" | "targets" | "audit">("organization");
   const [practices, setPractices] = useState<Practice[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
   const [targets, setTargets] = useState<TargetItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [auditActionFilter, setAuditActionFilter] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   // Organization branding form states
   const [orgFormName, setOrgFormName] = useState(organizationName || "");
@@ -111,8 +130,8 @@ export default function AdminPage() {
     setIsLoading(true);
     try {
       const [p, t, u, tg] = await Promise.all([
-        apiClient.get<Practice[]>("/practices"),
-        apiClient.get<Team[]>("/teams"),
+        apiClient.get<Practice[]>("/practices?include_inactive=true"),
+        apiClient.get<Team[]>("/teams?include_inactive=true"),
         apiClient.get<UserItem[]>("/users"),
         apiClient.get<TargetItem[]>("/production/targets"),
       ]);
@@ -120,12 +139,30 @@ export default function AdminPage() {
       setTeams(t || []);
       setUsers(u || []);
       setTargets(tg || []);
-    } catch {
-      // Fallback
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load admin data", "error");
     } finally {
       setIsLoading(false);
     }
   }, []);
+
+  const loadAuditLogs = useCallback(async () => {
+    if (!canReadAudit) return;
+    try {
+      const params = new URLSearchParams({ limit: "100" });
+      if (auditActionFilter.trim()) params.append("action", auditActionFilter.trim());
+      const logs = await apiClient.get<AuditLogItem[]>(`/audit/logs?${params.toString()}`);
+      setAuditLogs(logs || []);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load audit logs", "error");
+    }
+  }, [canReadAudit, auditActionFilter]);
+
+  useEffect(() => {
+    if (activeTab === "audit" && canReadAudit) {
+      loadAuditLogs();
+    }
+  }, [activeTab, canReadAudit, loadAuditLogs]);
 
   useEffect(() => {
     loadData();
@@ -194,17 +231,39 @@ export default function AdminPage() {
     e.preventDefault();
     setError(null);
     try {
-      await apiClient.post("/practices", {
-        name: practiceForm.name.trim(),
-        practice_code: practiceForm.practice_code.trim().toUpperCase(),
-        phone: practiceForm.phone.trim() || undefined,
-        time_zone: practiceForm.time_zone,
-      });
+      if (editingId) {
+        await apiClient.patch(`/practices/${editingId}`, {
+          name: practiceForm.name.trim(),
+          phone: practiceForm.phone.trim() || undefined,
+        });
+        showToast("Practice updated", "success");
+      } else {
+        await apiClient.post("/practices", {
+          name: practiceForm.name.trim(),
+          practice_code: practiceForm.practice_code.trim().toUpperCase(),
+          phone: practiceForm.phone.trim() || undefined,
+          time_zone: practiceForm.time_zone,
+        });
+        showToast("Practice added", "success");
+      }
+      window.dispatchEvent(new CustomEvent("practices_updated"));
       setModalType(null);
+      setEditingId(null);
       setPracticeForm({ name: "", practice_code: "", phone: "", time_zone: "America/New_York" });
       loadData();
     } catch (err: any) {
-      setError(err?.message || "Failed to create practice");
+      setError(err?.message || "Failed to save practice");
+    }
+  };
+
+  const handleTogglePractice = async (p: Practice) => {
+    try {
+      await apiClient.patch(`/practices/${p.id}`, { is_active: !p.is_active });
+      window.dispatchEvent(new CustomEvent("practices_updated"));
+      showToast(p.is_active ? "Practice deactivated" : "Practice activated", "success");
+      loadData();
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update practice", "error");
     }
   };
 
@@ -212,15 +271,35 @@ export default function AdminPage() {
     e.preventDefault();
     setError(null);
     try {
-      await apiClient.post("/teams", {
-        name: teamForm.name.trim(),
-        description: teamForm.description.trim() || undefined,
-      });
+      if (editingId) {
+        await apiClient.patch(`/teams/${editingId}`, {
+          name: teamForm.name.trim(),
+          description: teamForm.description.trim() || undefined,
+        });
+        showToast("Team updated", "success");
+      } else {
+        await apiClient.post("/teams", {
+          name: teamForm.name.trim(),
+          description: teamForm.description.trim() || undefined,
+        });
+        showToast("Team added", "success");
+      }
       setModalType(null);
+      setEditingId(null);
       setTeamForm({ name: "", description: "" });
       loadData();
     } catch (err: any) {
-      setError(err?.message || "Failed to create team");
+      setError(err?.message || "Failed to save team");
+    }
+  };
+
+  const handleToggleTeam = async (t: Team) => {
+    try {
+      await apiClient.patch(`/teams/${t.id}`, { is_active: !t.is_active });
+      showToast(t.is_active ? "Team deactivated" : "Team activated", "success");
+      loadData();
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update team", "error");
     }
   };
 
@@ -228,19 +307,41 @@ export default function AdminPage() {
     e.preventDefault();
     setError(null);
     try {
-      await apiClient.post("/users", {
-        email: userForm.email.trim(),
-        full_name: userForm.full_name.trim(),
-        employee_code: userForm.employee_code.trim() || undefined,
-        team_id: userForm.team_id || undefined,
-        role_names: userForm.role_names,
-        password: userForm.password,
-      });
+      if (editingId) {
+        await apiClient.patch(`/users/${editingId}`, {
+          full_name: userForm.full_name.trim(),
+          employee_code: userForm.employee_code.trim() || undefined,
+          team_id: userForm.team_id || undefined,
+          role_names: userForm.role_names,
+        });
+        showToast("User updated", "success");
+      } else {
+        await apiClient.post("/users", {
+          email: userForm.email.trim(),
+          full_name: userForm.full_name.trim(),
+          employee_code: userForm.employee_code.trim() || undefined,
+          team_id: userForm.team_id || undefined,
+          role_names: userForm.role_names,
+          password: userForm.password,
+        });
+        showToast("User added", "success");
+      }
       setModalType(null);
+      setEditingId(null);
       setUserForm({ email: "", full_name: "", employee_code: "", team_id: "", role_names: ["employee"], password: "" });
       loadData();
     } catch (err: any) {
-      setError(err?.message || "Failed to create user");
+      setError(err?.message || "Failed to save user");
+    }
+  };
+
+  const handleToggleUser = async (u: UserItem) => {
+    try {
+      await apiClient.patch(`/users/${u.id}`, { is_active: !u.is_active });
+      showToast(u.is_active ? "User deactivated" : "User activated", "success");
+      loadData();
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update user", "error");
     }
   };
 
@@ -285,7 +386,7 @@ export default function AdminPage() {
             <div className="flex items-center gap-2">
               {activeTab === "practices" && canManagePractices && (
                 <button
-                  onClick={() => { setModalType("practice"); setError(null); }}
+                  onClick={() => { setEditingId(null); setPracticeForm({ name: "", practice_code: "", phone: "", time_zone: "America/New_York" }); setModalType("practice"); setError(null); }}
                   className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1.5 transition"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -294,7 +395,7 @@ export default function AdminPage() {
               )}
               {activeTab === "teams" && canManageTeams && (
                 <button
-                  onClick={() => { setModalType("team"); setError(null); }}
+                  onClick={() => { setEditingId(null); setTeamForm({ name: "", description: "" }); setModalType("team"); setError(null); }}
                   className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1.5 transition"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -303,7 +404,7 @@ export default function AdminPage() {
               )}
               {activeTab === "users" && canManageBrandingAndUsers && (
                 <button
-                  onClick={() => { setModalType("user"); setError(null); }}
+                  onClick={() => { setEditingId(null); setUserForm({ email: "", full_name: "", employee_code: "", team_id: "", role_names: ["employee"], password: "" }); setModalType("user"); setError(null); }}
                   className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1.5 transition"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -379,6 +480,19 @@ export default function AdminPage() {
               <Target className="w-3.5 h-3.5" />
               <span>Targets ({targets.length})</span>
             </button>
+            {canReadAudit && (
+              <button
+                onClick={() => setActiveTab("audit")}
+                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition ${
+                  activeTab === "audit"
+                    ? "border-blue-600 text-blue-600 font-semibold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>Audit Logs</span>
+              </button>
+            )}
           </div>
 
           {/* TAB 0: ORGANIZATION & BRANDING */}
@@ -518,13 +632,14 @@ export default function AdminPage() {
                     <th className="py-2.5 px-3">Phone</th>
                     <th className="py-2.5 px-3">Timezone</th>
                     <th className="py-2.5 px-3">Status</th>
+                    {canManagePractices && <th className="py-2.5 px-3 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {practices.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400">
-                        No client practices configured yet. Click &quot;Add Practice&quot; to configure your first clinic facility.
+                      <td colSpan={6} className="py-8 text-center text-slate-400">
+                        No practices configured yet. Click &quot;Add Practice&quot; to add one.
                       </td>
                     </tr>
                   ) : (
@@ -535,10 +650,33 @@ export default function AdminPage() {
                         <td className="py-2.5 px-3 font-mono tabular-nums">{p.phone || "—"}</td>
                         <td className="py-2.5 px-3 text-slate-500">{p.time_zone}</td>
                         <td className="py-2.5 px-3">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Active
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                            p.is_active ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"
+                          }`}>
+                            {p.is_active ? "Active" : "Inactive"}
                           </span>
                         </td>
+                        {canManagePractices && (
+                          <td className="py-2.5 px-3 text-right space-x-2">
+                            <button
+                              onClick={() => {
+                                setEditingId(p.id);
+                                setPracticeForm({ name: p.name, practice_code: p.practice_code, phone: p.phone || "", time_zone: p.time_zone });
+                                setError(null);
+                                setModalType("practice");
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
+                            >
+                              <Pencil className="w-3 h-3" /> Edit
+                            </button>
+                            <button
+                              onClick={() => handleTogglePractice(p)}
+                              className={`text-[11px] font-medium ${p.is_active ? "text-red-600 hover:underline" : "text-emerald-700 hover:underline"}`}
+                            >
+                              {p.is_active ? "Deactivate" : "Activate"}
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -556,6 +694,7 @@ export default function AdminPage() {
                     <th className="py-2.5 px-3">Team Name</th>
                     <th className="py-2.5 px-3">Description</th>
                     <th className="py-2.5 px-3">Status</th>
+                    {canManageTeams && <th className="py-2.5 px-3 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -564,10 +703,33 @@ export default function AdminPage() {
                       <td className="py-2.5 px-3 font-semibold text-slate-900">{t.name}</td>
                       <td className="py-2.5 px-3 text-slate-600">{t.description || "—"}</td>
                       <td className="py-2.5 px-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Active
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                          t.is_active ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"
+                        }`}>
+                          {t.is_active ? "Active" : "Inactive"}
                         </span>
                       </td>
+                      {canManageTeams && (
+                        <td className="py-2.5 px-3 text-right space-x-2">
+                          <button
+                            onClick={() => {
+                              setEditingId(t.id);
+                              setTeamForm({ name: t.name, description: t.description || "" });
+                              setError(null);
+                              setModalType("team");
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit
+                          </button>
+                          <button
+                            onClick={() => handleToggleTeam(t)}
+                            className={`text-[11px] font-medium ${t.is_active ? "text-red-600 hover:underline" : "text-emerald-700 hover:underline"}`}
+                          >
+                            {t.is_active ? "Deactivate" : "Activate"}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -586,6 +748,7 @@ export default function AdminPage() {
                     <th className="py-2.5 px-3">Code</th>
                     <th className="py-2.5 px-3">Assigned Roles</th>
                     <th className="py-2.5 px-3">Status</th>
+                    {canManageBrandingAndUsers && <th className="py-2.5 px-3 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -608,6 +771,34 @@ export default function AdminPage() {
                           {u.is_active ? "Active" : "Inactive"}
                         </span>
                       </td>
+                      {canManageBrandingAndUsers && (
+                        <td className="py-2.5 px-3 text-right space-x-2">
+                          <button
+                            onClick={() => {
+                              setEditingId(u.id);
+                              setUserForm({
+                                email: u.email,
+                                full_name: u.full_name,
+                                employee_code: u.employee_code || "",
+                                team_id: u.team_id || "",
+                                role_names: u.roles.map((r) => r.name),
+                                password: "",
+                              });
+                              setError(null);
+                              setModalType("user");
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit
+                          </button>
+                          <button
+                            onClick={() => handleToggleUser(u)}
+                            className={`text-[11px] font-medium ${u.is_active ? "text-red-600 hover:underline" : "text-emerald-700 hover:underline"}`}
+                          >
+                            {u.is_active ? "Deactivate" : "Activate"}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -648,15 +839,74 @@ export default function AdminPage() {
               </table>
             </div>
           )}
+
+          {/* TAB 5: AUDIT LOGS */}
+          {activeTab === "audit" && canReadAudit && (
+            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
+              <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                <input
+                  type="text"
+                  placeholder="Filter by action (e.g. USER_LOGIN_SUCCESS)"
+                  value={auditActionFilter}
+                  onChange={(e) => setAuditActionFilter(e.target.value)}
+                  className="flex-1 max-w-xs px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={loadAuditLogs}
+                  className="flex items-center gap-1.5 px-2.5 py-1 border border-slate-200 rounded-md bg-white hover:bg-slate-100 text-xs font-medium text-slate-700"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Refresh</span>
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
+                      <th className="py-2.5 px-3">Timestamp</th>
+                      <th className="py-2.5 px-3">Action</th>
+                      <th className="py-2.5 px-3">Entity</th>
+                      <th className="py-2.5 px-3">IP</th>
+                      <th className="py-2.5 px-3">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {auditLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          No audit logs found.
+                        </td>
+                      </tr>
+                    ) : (
+                      auditLogs.map((log) => (
+                        <tr key={log.id} className="hover:bg-slate-50/70">
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                            {new Date(log.created_at).toLocaleString()}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[11px] font-semibold text-slate-800">{log.action}</td>
+                          <td className="py-2 px-3 text-slate-600">{log.entity_type}</td>
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-500">{log.ip_address || "—"}</td>
+                          <td className="py-2 px-3 text-[11px] text-slate-600 font-mono truncate max-w-xs">
+                            {log.new_values ? JSON.stringify(log.new_values) : "—"}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* MODAL: ADD PRACTICE */}
+        {/* MODAL: ADD / EDIT PRACTICE */}
         {modalType === "practice" && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
             <form onSubmit={handleCreatePractice} className="w-full max-w-md bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden">
               <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
-                <h3 className="font-semibold text-xs">Add Client Practice Facility</h3>
-                <button type="button" onClick={() => setModalType(null)} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+                <h3 className="font-semibold text-xs">{editingId ? "Edit Practice" : "Add Practice"}</h3>
+                <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
               </div>
               <div className="p-4 space-y-3 text-xs">
                 {error && <div className="p-2 bg-red-50 text-red-700 rounded border border-red-200">{error}</div>}
@@ -664,30 +914,32 @@ export default function AdminPage() {
                   <label className="font-medium block mb-1">Practice Name *</label>
                   <input required type="text" value={practiceForm.name} onChange={(e) => setPracticeForm({ ...practiceForm, name: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md" />
                 </div>
-                <div>
-                  <label className="font-medium block mb-1">Practice Code *</label>
-                  <input required type="text" value={practiceForm.practice_code} onChange={(e) => setPracticeForm({ ...practiceForm, practice_code: e.target.value.toUpperCase() })} className="w-full p-1.5 border border-slate-300 rounded-md font-mono uppercase" />
-                </div>
+                {!editingId && (
+                  <div>
+                    <label className="font-medium block mb-1">Practice Code *</label>
+                    <input required type="text" value={practiceForm.practice_code} onChange={(e) => setPracticeForm({ ...practiceForm, practice_code: e.target.value.toUpperCase() })} className="w-full p-1.5 border border-slate-300 rounded-md font-mono uppercase" />
+                  </div>
+                )}
                 <div>
                   <label className="font-medium block mb-1">Phone</label>
                   <input type="text" value={practiceForm.phone} onChange={(e) => setPracticeForm({ ...practiceForm, phone: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md font-mono" />
                 </div>
               </div>
               <div className="p-3 bg-slate-50 border-t flex justify-end gap-2">
-                <button type="button" onClick={() => setModalType(null)} className="px-3 py-1.5 border border-slate-300 rounded-md text-xs">Cancel</button>
+                <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="px-3 py-1.5 border border-slate-300 rounded-md text-xs">Cancel</button>
                 <button type="submit" className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium">Save Practice</button>
               </div>
             </form>
           </div>
         )}
 
-        {/* MODAL: ADD TEAM */}
+        {/* MODAL: ADD / EDIT TEAM */}
         {modalType === "team" && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
             <form onSubmit={handleCreateTeam} className="w-full max-w-md bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden">
               <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
-                <h3 className="font-semibold text-xs">Add Operations Team</h3>
-                <button type="button" onClick={() => setModalType(null)} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+                <h3 className="font-semibold text-xs">{editingId ? "Edit Team" : "Add Team"}</h3>
+                <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
               </div>
               <div className="p-4 space-y-3 text-xs">
                 {error && <div className="p-2 bg-red-50 text-red-700 rounded border border-red-200">{error}</div>}
@@ -701,20 +953,20 @@ export default function AdminPage() {
                 </div>
               </div>
               <div className="p-3 bg-slate-50 border-t flex justify-end gap-2">
-                <button type="button" onClick={() => setModalType(null)} className="px-3 py-1.5 border border-slate-300 rounded-md text-xs">Cancel</button>
+                <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="px-3 py-1.5 border border-slate-300 rounded-md text-xs">Cancel</button>
                 <button type="submit" className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium">Save Team</button>
               </div>
             </form>
           </div>
         )}
 
-        {/* MODAL: ADD USER */}
+        {/* MODAL: ADD / EDIT USER */}
         {modalType === "user" && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
             <form onSubmit={handleCreateUser} className="w-full max-w-md bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden">
               <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
-                <h3 className="font-semibold text-xs">Add User Account</h3>
-                <button type="button" onClick={() => setModalType(null)} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+                <h3 className="font-semibold text-xs">{editingId ? "Edit User" : "Add User"}</h3>
+                <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
               </div>
               <div className="p-4 space-y-3 text-xs">
                 {error && <div className="p-2 bg-red-50 text-red-700 rounded border border-red-200">{error}</div>}
@@ -722,10 +974,12 @@ export default function AdminPage() {
                   <label className="font-medium block mb-1">Full Name *</label>
                   <input required type="text" value={userForm.full_name} onChange={(e) => setUserForm({ ...userForm, full_name: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md" />
                 </div>
-                <div>
-                  <label className="font-medium block mb-1">Email *</label>
-                  <input required type="email" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md font-mono" />
-                </div>
+                {!editingId && (
+                  <div>
+                    <label className="font-medium block mb-1">Email *</label>
+                    <input required type="email" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md font-mono" />
+                  </div>
+                )}
                 <div>
                   <label className="font-medium block mb-1">Employee Code</label>
                   <input type="text" placeholder="EMP-102" value={userForm.employee_code} onChange={(e) => setUserForm({ ...userForm, employee_code: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md font-mono" />
@@ -745,13 +999,15 @@ export default function AdminPage() {
                     {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                 </div>
-                <div>
-                  <label className="font-medium block mb-1">Temporary Password *</label>
-                  <input required type="password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md" />
-                </div>
+                {!editingId && (
+                  <div>
+                    <label className="font-medium block mb-1">Temporary Password *</label>
+                    <input required type="password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md" />
+                  </div>
+                )}
               </div>
               <div className="p-3 bg-slate-50 border-t flex justify-end gap-2">
-                <button type="button" onClick={() => setModalType(null)} className="px-3 py-1.5 border border-slate-300 rounded-md text-xs">Cancel</button>
+                <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="px-3 py-1.5 border border-slate-300 rounded-md text-xs">Cancel</button>
                 <button type="submit" className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium">Save User</button>
               </div>
             </form>

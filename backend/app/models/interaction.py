@@ -89,7 +89,7 @@ class PatientInteraction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=True,
     )
 
-    # Relationships
-    patient: Mapped["Patient"] = relationship("Patient", back_populates="interactions", lazy="selectin")
-    employee: Mapped["User"] = relationship("User", foreign_keys=[employee_id], lazy="selectin")
-    practice: Mapped["Practice"] = relationship("Practice", lazy="selectin")
+    # Relationships (loaded explicitly via selectinload where needed to avoid over-fetching)
+    patient: Mapped["Patient"] = relationship("Patient", back_populates="interactions")
+    employee: Mapped["User"] = relationship("User", foreign_keys=[employee_id])
+    practice: Mapped["Practice"] = relationship("Practice")

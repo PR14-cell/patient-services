@@ -23,6 +23,10 @@ class DailyProductionSummary(BaseModel):
     appointments_confirmed: int = 0
     cancellations: int = 0
     rescheduled: int = 0
+    voicemails: int = 0
+    callbacks_logged: int = 0
+    others: int = 0
+    period_days: int = 1
 
     callbacks_due_today: int = 0
     follow_ups_due_today: int = 0
@@ -80,6 +84,7 @@ class ProductionTargetRead(BaseModel):
 
 
 class ProductionCorrectionCreate(BaseModel):
-    ledger_id: uuid.UUID
+    ledger_id: Optional[uuid.UUID] = None
+    interaction_id: Optional[uuid.UUID] = None
     new_employee_id: uuid.UUID
     reason: str = Field(..., min_length=5)

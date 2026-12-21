@@ -52,7 +52,10 @@ def auto_fit_columns(ws, min_width=12, max_width=50):
         ws.column_dimensions[col_letter].width = min(max(max_len + 3, min_width), max_width)
 
 
-def generate_interaction_history_excel(interactions: List[PatientInteraction]) -> io.BytesIO:
+def generate_interaction_history_excel(
+    interactions: List[PatientInteraction],
+    include_contact_pii: bool = True,
+) -> io.BytesIO:
     """Exports every interaction record (non-deduplicated)."""
     wb = create_styled_workbook("Interaction History")
     ws = wb.active
@@ -84,13 +87,21 @@ def generate_interaction_history_excel(interactions: List[PatientInteraction]) -
         work_time_str = item.interaction_timestamp.strftime("%H:%M:%S") if item.interaction_timestamp else ""
         account_no = patient.account_number_last4 if patient and patient.account_number_last4 else "N/A"
         credit_str = "Yes" if item.is_production_credited else "No"
+        raw_phone = patient.phone_number if patient else ""
+        phone_out = raw_phone if include_contact_pii else (f"***-{raw_phone[-4:]}" if len(raw_phone) >= 4 else "")
+        email_out = (patient.email or "") if (include_contact_pii and patient) else ""
+        address_out = (
+            f"{patient.address or ''}, {patient.city or ''} {patient.state or ''}".strip(", ")
+            if (include_contact_pii and patient)
+            else ""
+        )
 
         row = [
             sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),
             sanitize_for_spreadsheet(f"***-**-{account_no}" if account_no != "N/A" else "N/A"),
-            sanitize_for_spreadsheet(patient.phone_number if patient else ""),
-            sanitize_for_spreadsheet(patient.email or ""),
-            sanitize_for_spreadsheet(f"{patient.address or ''}, {patient.city or ''} {patient.state or ''}".strip(", ")),
+            sanitize_for_spreadsheet(phone_out),
+            sanitize_for_spreadsheet(email_out),
+            sanitize_for_spreadsheet(address_out),
             str(item.work_date),
             work_time_str,
             sanitize_for_spreadsheet(emp.email if emp else "Unknown"),

@@ -31,7 +31,7 @@ interface OrganizationContextType {
 
 const defaultOrganization: OrganizationData = {
   organization_name: "Patient Services Hub",
-  organization_subtitle: "Healthcare Operations & Production Portal",
+  organization_subtitle: "",
   logo_url: null,
   reporting_timezone: "America/New_York",
   current_work_date: new Date().toISOString().split("T")[0],
@@ -58,10 +58,10 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
       setOrg({
         ...data,
         organization_name: data.organization_name || "Patient Services Hub",
-        organization_subtitle: data.organization_subtitle || "Healthcare Operations & Production Portal",
+        organization_subtitle: data.organization_subtitle || "",
       });
       if (typeof document !== "undefined") {
-        document.title = `${data.organization_name || "Patient Services Hub"} | Operations Hub`;
+        document.title = data.organization_name || "Patient Services Hub";
       }
     } catch {
       // Fallback
@@ -116,7 +116,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
       ...updated,
     }));
     if (typeof document !== "undefined") {
-      document.title = `${updated.organization_name || "Patient Services Hub"} | Operations Hub`;
+      document.title = updated.organization_name || "Patient Services Hub";
     }
     // Broadcast for immediate cross-component sync
     window.dispatchEvent(new CustomEvent("organization_updated"));
@@ -126,7 +126,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
     <OrganizationContext.Provider
       value={{
         organizationName: org.organization_name,
-        organizationSubtitle: org.organization_subtitle || "Healthcare Operations & Production Portal",
+        organizationSubtitle: org.organization_subtitle || "",
         logoUrl: org.logo_url || null,
         reportingTimezone: org.reporting_timezone || "America/New_York",
         currentWorkDate: org.current_work_date || new Date().toISOString().split("T")[0],

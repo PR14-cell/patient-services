@@ -92,10 +92,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Run initial installation & session check once on mount (not on every route change)
+  const hasInitializedRef = useRef(false);
   useEffect(() => {
+    if (hasInitializedRef.current) return;
+    hasInitializedRef.current = true;
     const initAuth = async () => {
       const installed = await checkInstallation();
-      if (!installed && pathname !== "/setup") {
+      if (!installed && pathnameRef.current !== "/setup") {
         router.replace("/setup");
         setIsLoading(false);
         return;
@@ -103,7 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await refreshUser();
     };
     initAuth();
-  }, [checkInstallation, refreshUser, pathname, router]);
+  }, [checkInstallation, refreshUser, router]);
 
   // Redirect to /login whenever auth check finishes and no active user/lock is detected
   useEffect(() => {

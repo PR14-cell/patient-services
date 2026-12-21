@@ -1,10 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
+import { apiClient } from "@/lib/api";
 import {
   LayoutDashboard,
   Clock,
@@ -12,18 +13,42 @@ import {
   FileSpreadsheet,
   Settings,
   PhoneCall,
-  ShieldCheck,
   Building2,
+  KeyRound,
 } from "lucide-react";
 
 interface SidebarProps {
   onOpenInteractionModal: () => void;
+  onOpenAccountModal?: () => void;
 }
 
-export function Sidebar({ onOpenInteractionModal }: SidebarProps) {
+export function Sidebar({ onOpenInteractionModal, onOpenAccountModal }: SidebarProps) {
   const pathname = usePathname();
   const { user, hasRole } = useAuth();
   const { organizationName, organizationSubtitle, logoUrl } = useOrganization();
+  const [overdueCount, setOverdueCount] = useState(0);
+
+  const loadOverdueCount = useCallback(async () => {
+    try {
+      const q = await apiClient.get<{ overdue?: unknown[] }>("/follow-ups/queue");
+      setOverdueCount(q?.overdue?.length || 0);
+    } catch {
+      // Ignore silently in sidebar badge
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    loadOverdueCount();
+    const refresh = () => loadOverdueCount();
+    window.addEventListener("interaction_logged", refresh);
+    window.addEventListener("follow_up_updated", refresh);
+    return () => {
+      window.removeEventListener("interaction_logged", refresh);
+      window.removeEventListener("follow_up_updated", refresh);
+    };
+  }, [user, loadOverdueCount]);
+
   const isManagerOrAdmin =
     hasRole("admin") || hasRole("management") || hasRole("manager") || hasRole("supervisor");
 
@@ -119,7 +144,12 @@ export function Sidebar({ onOpenInteractionModal }: SidebarProps) {
               }`}
             >
               <Icon className={`w-4 h-4 shrink-0 ${item.active ? "text-blue-400" : "text-slate-400"}`} />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate flex-1">{item.label}</span>
+              {item.href === "/follow-ups" && overdueCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-semibold font-mono tabular-nums">
+                  {overdueCount}
+                </span>
+              )}
             </Link>
           );
         })}
@@ -127,8 +157,13 @@ export function Sidebar({ onOpenInteractionModal }: SidebarProps) {
 
       {/* User Status Footer */}
       <div className="p-3 border-t border-slate-800 bg-slate-950">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-md bg-slate-800 border border-slate-700/80 flex items-center justify-center text-xs font-medium text-slate-200">
+        <button
+          type="button"
+          onClick={onOpenAccountModal}
+          title="Change password"
+          className="w-full flex items-center gap-2.5 text-left rounded-md p-1 -m-1 hover:bg-slate-900 transition"
+        >
+          <div className="w-7 h-7 rounded-md bg-slate-800 border border-slate-700/80 flex items-center justify-center text-xs font-medium text-slate-200 shrink-0">
             {user?.full_name ? user.full_name[0].toUpperCase() : "U"}
           </div>
           <div className="min-w-0 flex-1">
@@ -137,7 +172,8 @@ export function Sidebar({ onOpenInteractionModal }: SidebarProps) {
               {user?.roles?.map((r) => r.name).join(", ") || "Employee"}
             </div>
           </div>
-        </div>
+          <KeyRound className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+        </button>
       </div>
     </aside>
   );

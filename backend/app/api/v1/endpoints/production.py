@@ -39,6 +39,7 @@ async def _calculate_metrics_for_scope(
     """Calculates server-aggregated metrics: total interactions, unique patients, and production credits."""
     range_start = target_date
     range_end = end_date or target_date
+    period_days = max((range_end - range_start).days + 1, 1)
 
     # 1. Server-side single aggregation query for interactions and outcomes
     int_agg = select(
@@ -50,6 +51,9 @@ async def _calculate_metrics_for_scope(
         func.sum(case((func.lower(PatientInteraction.call_outcome) == "confirmed", 1), else_=0)).label("appt_confirmed"),
         func.sum(case((func.lower(PatientInteraction.call_outcome) == "cancellation", 1), else_=0)).label("cancellations"),
         func.sum(case((func.lower(PatientInteraction.call_outcome) == "rescheduled", 1), else_=0)).label("rescheduled"),
+        func.sum(case((func.lower(PatientInteraction.call_outcome) == "voicemail", 1), else_=0)).label("voicemails"),
+        func.sum(case((func.lower(PatientInteraction.call_outcome) == "call back", 1), else_=0)).label("callbacks_logged"),
+        func.sum(case((func.lower(PatientInteraction.call_outcome) == "others", 1), else_=0)).label("others"),
     ).where(PatientInteraction.work_date.between(range_start, range_end))
 
     if employee_id:
@@ -66,6 +70,9 @@ async def _calculate_metrics_for_scope(
     appt_confirmed = agg_res.appt_confirmed or 0
     cancellations = agg_res.cancellations or 0
     rescheduled = agg_res.rescheduled or 0
+    voicemails = agg_res.voicemails or 0
+    callbacks_logged = agg_res.callbacks_logged or 0
+    others = agg_res.others or 0
 
     # 2. Production credits from production_ledger
     ledger_stmt = select(func.count(ProductionLedger.id)).where(
@@ -97,22 +104,22 @@ async def _calculate_metrics_for_scope(
     overdue = task_res.overdue or 0
     completed_today = task_res.completed_today or 0
 
-    # 4. Target lookup
+    # 4. Target lookup (scaled by number of days in selected range)
     target_val = None
     target_pct = None
     if employee_id:
         target_stmt = select(ProductionTarget).where(
             ProductionTarget.target_type == "User",
             ProductionTarget.user_id == employee_id,
-            ProductionTarget.effective_from <= target_date,
+            ProductionTarget.effective_from <= range_end,
         ).order_by(ProductionTarget.created_at.desc()).limit(1)
         target_obj = (await db.execute(target_stmt)).scalar_one_or_none()
         if target_obj:
-            target_val = target_obj.target_value
+            target_val = target_obj.target_value * period_days
             target_pct = round((production_credits / target_val) * 100, 1) if target_val > 0 else 0.0
 
     return DailyProductionSummary(
-        work_date=target_date,
+        work_date=range_end,
         employee_id=employee_id,
         team_id=team_id,
         total_interactions=total_interactions,
@@ -125,6 +132,10 @@ async def _calculate_metrics_for_scope(
         appointments_confirmed=appt_confirmed,
         cancellations=cancellations,
         rescheduled=rescheduled,
+        voicemails=voicemails,
+        callbacks_logged=callbacks_logged,
+        others=others,
+        period_days=period_days,
         callbacks_due_today=callbacks_due,
         follow_ups_due_today=followups_due,
         overdue_follow_ups=overdue,
@@ -223,11 +234,13 @@ async def get_manager_metrics(
         if t.user_id and t.user_id not in user_targets:
             user_targets[t.user_id] = t.target_value
 
+    period_days = max((range_end - range_start).days + 1, 1)
     breakdown = []
     for r in emp_rows:
         total = r.total_interactions or 0
         credits = ledger_rows.get(r.employee_id, 0)
-        target_v = user_targets.get(r.employee_id)
+        base_target = user_targets.get(r.employee_id)
+        target_v = (base_target * period_days) if base_target else None
         target_p = round((credits / target_v) * 100, 1) if target_v and target_v > 0 else 0.0
         breakdown.append(
             EmployeeProductionItem(
@@ -281,9 +294,18 @@ async def correct_production_attribution(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("production:correct")),
 ):
-    ledger = (await db.execute(select(ProductionLedger).where(ProductionLedger.id == corr_in.ledger_id))).scalar_one_or_none()
+    ledger = None
+    if corr_in.ledger_id:
+        ledger = (await db.execute(select(ProductionLedger).where(ProductionLedger.id == corr_in.ledger_id))).scalar_one_or_none()
+    elif corr_in.interaction_id:
+        ledger = (await db.execute(select(ProductionLedger).where(ProductionLedger.interaction_id == corr_in.interaction_id))).scalar_one_or_none()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Either ledger_id or interaction_id is required.",
+        )
     if not ledger:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ledger record not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credited ledger record not found.")
 
     new_emp = (await db.execute(select(User).where(User.id == corr_in.new_employee_id))).scalar_one_or_none()
     if not new_emp:

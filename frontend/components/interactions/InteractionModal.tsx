@@ -76,6 +76,23 @@ interface InteractionModalProps {
   initialStep?: "lookup" | "create_patient";
 }
 
+const CALL_SOURCE_PRESETS = [
+  "Queue",
+  "Outreach",
+  "Callback List",
+  "Voicemail Follow-up",
+  "Referral",
+  "Portal",
+  "Other",
+];
+
+let cachedPractices: Practice[] | null = null;
+if (typeof window !== "undefined") {
+  window.addEventListener("practices_updated", () => {
+    cachedPractices = null;
+  });
+}
+
 function formatPhoneInput(value: string): string {
   const digits = value.replace(/\D/g, "");
   if (digits.length <= 3) return digits;
@@ -124,6 +141,9 @@ export function InteractionModal({
     address: "",
   });
   const [patientCreateError, setPatientCreateError] = useState<string | null>(null);
+  const [duplicateMatches, setDuplicateMatches] = useState<
+    { patient_id: string; name: string; matched_field: string }[]
+  >([]);
 
   // Interaction Form
   const [callDirection, setCallDirection] = useState<"Incoming" | "Outgoing">("Outgoing");
@@ -138,29 +158,69 @@ export function InteractionModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [interactionError, setInteractionError] = useState<string | null>(null);
 
-  // Load practices on open
+  // Load practices once (cached until practices_updated event fires)
   useEffect(() => {
-    if (isOpen) {
-      setIsLoadingPractices(true);
-      apiClient
-        .get<Practice[]>("/practices")
-        .then((data) => {
-          setPractices(data || []);
-          if (data && data.length > 0) {
-            setNewPatient((p) => ({
-              ...p,
-              practice_id: p.practice_id || data[0].id,
-            }));
-          }
-        })
-        .catch(() => {
-          setPractices([]);
-        })
-        .finally(() => {
-          setIsLoadingPractices(false);
-        });
+    if (!isOpen) return;
+    if (cachedPractices) {
+      setPractices(cachedPractices);
+      if (cachedPractices.length > 0) {
+        setNewPatient((p) => ({
+          ...p,
+          practice_id: p.practice_id || cachedPractices![0].id,
+        }));
+      }
+      return;
     }
+    setIsLoadingPractices(true);
+    apiClient
+      .get<Practice[]>("/practices")
+      .then((data) => {
+        const list = data || [];
+        cachedPractices = list;
+        setPractices(list);
+        if (list.length > 0) {
+          setNewPatient((p) => ({
+            ...p,
+            practice_id: p.practice_id || list[0].id,
+          }));
+        }
+      })
+      .catch(() => {
+        setPractices([]);
+      })
+      .finally(() => {
+        setIsLoadingPractices(false);
+      });
   }, [isOpen]);
+
+  // Live duplicate patient warning when entering phone or account # on Step 2
+  useEffect(() => {
+    if (!isOpen || step !== "create_patient") {
+      setDuplicateMatches([]);
+      return;
+    }
+    const rawDigits = newPatient.phone_number.replace(/\D/g, "");
+    const acc = newPatient.account_number.trim();
+    if (rawDigits.length < 10 && acc.length < 3) {
+      setDuplicateMatches([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams();
+        if (rawDigits.length >= 10) params.append("phone", newPatient.phone_number.trim());
+        if (acc.length >= 3) params.append("account_number", acc);
+        const res = await apiClient.get<{
+          has_duplicates: boolean;
+          matches: { patient_id: string; name: string; matched_field: string }[];
+        }>(`/patients/detect-duplicate?${params.toString()}`);
+        setDuplicateMatches(res?.matches || []);
+      } catch {
+        setDuplicateMatches([]);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [isOpen, step, newPatient.phone_number, newPatient.account_number]);
 
   // Reset transient form state and handle preselected patient on open
   useEffect(() => {
@@ -594,6 +654,39 @@ export function InteractionModal({
               </div>
             )}
 
+            {duplicateMatches.length > 0 && (
+              <div className="p-2.5 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-md space-y-1">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                  <span>Possible existing patient found</span>
+                </div>
+                <div className="space-y-0.5 pl-5">
+                  {duplicateMatches.map((m) => (
+                    <div key={`${m.patient_id}-${m.matched_field}`} className="flex items-center justify-between gap-2 text-[11px]">
+                      <span>
+                        <strong>{m.name}</strong> (matched {m.matched_field.replace("_", " ")})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const pat = await apiClient.get<PatientLookupResult>(`/patients/${m.patient_id}`);
+                            setSelectedPatient({ ...pat, open_follow_ups: [], last_interaction: undefined });
+                            setStep("interaction");
+                          } catch {
+                            setPatientCreateError("Failed to load existing patient.");
+                          }
+                        }}
+                        className="text-blue-700 hover:underline font-medium shrink-0"
+                      >
+                        Use existing
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -857,12 +950,18 @@ export function InteractionModal({
                 </label>
                 <input
                   type="text"
-                  placeholder={callDirection === "Outgoing" ? "e.g. Queue, Outreach" : "Optional for Incoming"}
+                  list="call-source-presets"
+                  placeholder={callDirection === "Outgoing" ? "Select or type source" : "Optional for Incoming"}
                   value={callSource}
                   required={callDirection === "Outgoing"}
                   onChange={(e) => setCallSource(e.target.value)}
                   className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 />
+                <datalist id="call-source-presets">
+                  {CALL_SOURCE_PRESETS.map((src) => (
+                    <option key={src} value={src} />
+                  ))}
+                </datalist>
               </div>
 
               {/* Call Outcome */}
