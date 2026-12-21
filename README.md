@@ -1,73 +1,116 @@
 # Patient Services Operations Hub
-### Healthcare Operations & Daily Production Tracking Platform
-**Organization:** Configurable (Default: Patient Services Hub)  
-**Version:** 1.0.0 (Production Architecture)
+
+Patient Services Operations Hub is a healthcare operations and daily production tracking application with configurable organization branding.
+
+- **Repository:** https://github.com/PR14-cell/patient-services.git
+- **Version:** 1.0.0
 
 ---
 
-## 1. System Overview
+## Core Features
 
-The **Patient Services Operations Hub** is an enterprise healthcare operations and employee daily production application with dynamic organization branding.
-
-It streamlines four core operational areas:
-1. **Quick Patient Lookup & Interaction Entry:** Pre-entry lookup by account or phone number, shared phone disambiguation, and single-screen touchpoint logging.
-2. **Automated Call Attempt Sequencing:** Backend-enforced sequential attempt numbers for outbound campaigns without front-end tampering or concurrency collisions.
-3. **Daily Production Deduplication:** Transactionally enforcing that **one patient generates at most one patient-level production credit per organization work date** (`organization_id + patient_id + work_date`), while retaining all individual interactions in patient history.
-4. **Prioritized Follow-up & Callback Queues:** Real-time queues ordered by Overdue $\rightarrow$ Due Today $\rightarrow$ Upcoming with seamless transition into new interactions.
-5. **Dual Server-Side Excel Exports:** Comprehensive non-deduplicated interaction history exports and qualifying daily production exports.
+1. **Patient Lookup & Interaction Logging:** Live autocomplete search by name, account number, or phone number, duplicate warnings during intake, structured Call Source presets, call outcomes (including `Others`), and an inline **Previous Logs** panel showing past notes and timestamps.
+2. **Automated Attempt Sequencing:** Backend-enforced outbound attempt numbers under transactional row locking so concurrent requests cannot collide.
+3. **Daily Production Tracking:** Enforces at most one patient-level production credit per organization work date (`organization_id + patient_id + work_date`), while keeping every interaction in immutable history. Supports custom `From`–`To` date ranges, quick presets (`Today`, `Yesterday`, `This Week`, `This Month`, `30 Days`), scaled multi-day targets, outcome breakdowns, and supervisor credit reassignment.
+4. **Follow-up Queues & Appointments:** Overdue, Due Today, and Upcoming queues with sidebar overdue counts, a **Team Queue** view with reassign and cancel actions for managers/admins, and patient appointment history inside the Patients drawer.
+5. **Role-Scoped Excel Exports:** Non-blocking server-side `.xlsx` exports (10,000-row cap) for Interaction History and Daily Production. Employees can export their own records (with patient contact PII masked); managers and admins with `reports:export` can export across teams and practices.
+6. **Admin & Branding Console:** Configure organization name, subtitle, and logo; create, edit, and activate/deactivate practices, teams, and users (deactivation revokes active sessions); manage production targets; and review audit logs.
 
 ---
 
-## 2. Technology Stack
+## Technology Stack
 
-- **Backend API:** Python 3.12+, FastAPI 0.115+, SQLAlchemy 2.0 Async, Alembic migrations, Pydantic v2.
-- **Frontend Portal:** Next.js 14 App Router, TypeScript 5.7+, Tailwind CSS, Lucide Icons, Recharts.
-- **Data Persistence:** PostgreSQL 16 (UUID primary keys, AES-256-GCM encrypted PHI, HMAC-SHA256 blind indexing, GIN trigram indexes).
-- **Security & Compliance:** Argon2id password hashing, HttpOnly SameSite=Lax session cookies, 60-minute inactivity workstation locking, Double Submit Cookie CSRF defense, and append-only immutable audit logs.
-- **Container Infrastructure:** Multi-stage Dockerfiles running as unprivileged non-root users (`appuser:1001` and `nextjs:1001`).
+- **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2.0 Async, Alembic, Pydantic v2, `openpyxl`
+- **Frontend:** Next.js 14 App Router, TypeScript, Tailwind CSS, Lucide Icons
+- **Database:** PostgreSQL 16 (UUID keys, AES-256-GCM encrypted account numbers, HMAC-SHA256 blind indexing)
+- **Security:** Argon2id password hashing, HttpOnly session cookies, 60-minute inactivity lock, strict Double Submit Cookie CSRF enforcement, account-password change modal, and append-only audit logs
+- **Containers:** Multi-stage Dockerfiles running as non-root users (`appuser` and `nextjs`), with `WEB_CONCURRENCY` worker tuning and `--proxy-headers`
 
 ---
 
-## 3. Directory Layout
+## Directory Layout
 
 ```
-├── .github/workflows/ci.yml       # GitHub Actions CI: Pytest (24 tests), Next.js build
-├── backend/                       # FastAPI application & Alembic migrations
+├── .github/workflows/
+│   ├── ci.yml                     # Pytest suite, Next.js build, and repo audit
+│   ├── docker-image.yml           # Docker image CI build
+│   └── docker-publish.yml         # Docker image publish workflow
+├── backend/
 │   ├── app/
-│   │   ├── api/                   # API routes, dependencies, and v1 endpoints
-│   │   ├── core/                  # Security (Argon2id, AES-256), logging, config
-│   │   ├── db/                    # Async session, Base model, and init scripts
-│   │   ├── models/                # SQLAlchemy domain entities
-│   │   ├── schemas/               # Pydantic v2 validation models
-│   │   ├── services/              # Business logic (production deduplication, rate limits)
-│   │   └── main.py                # FastAPI app entry point
-│   ├── migrations/                # Alembic database migration scripts
-│   ├── tests/                     # Acceptance test suite (24 scenarios)
-│   └── Dockerfile                 # Python 3.12 runner (non-root appuser)
-├── frontend/                      # Next.js 14 application
-│   ├── app/                       # App Router pages (Dashboard, Patients, Follow-ups, etc.)
-│   ├── components/                # Layout shells, Lookup modal, Entry modal
-│   ├── features/auth/             # AuthContext and session state
-│   ├── lib/                       # API client, utilities, navigation rules
-│   └── Dockerfile                 # Standalone Next.js production runner
-├── scripts/                       # Database backup and restore utilities
-├── docker-compose.yml             # Local & staging container stack
-└── README.md                      # Documentation
+│   │   ├── api/v1/endpoints/      # Auth, patients, interactions, follow-ups, production, reports, admin, audit
+│   │   ├── core/                  # Config, production secret guard, security, logging, middleware
+│   │   ├── db/                    # Async session, base models, seed/init
+│   │   ├── models/                # SQLAlchemy entities
+│   │   ├── schemas/               # Pydantic v2 schemas
+│   │   └── services/              # Interaction locking, Excel exports, audit, rate limiting
+│   ├── migrations/                # Alembic migrations
+│   ├── tests/                     # Backend pytest suite (11 tests)
+│   └── Dockerfile                 # Python 3.12 runner (non-root appuser, multi-worker uvicorn)
+├── frontend/
+│   ├── app/                       # App Router pages (login, setup, dashboards, patients, follow-ups, reports, admin)
+│   ├── components/                # AppShell, Sidebar, Header, InteractionModal, modals, UI helpers
+│   ├── features/                  # AuthContext and OrganizationContext
+│   ├── lib/                       # API client and toast helper
+│   ├── public/                    # Static assets directory for Next.js standalone Docker builds
+│   └── Dockerfile                 # Standalone Next.js runner (non-root nextjs)
+├── scripts/                       # Backup, restore, and demo seed scripts
+└── docker-compose.yml             # Stack pulling build contexts directly from GitHub
 ```
 
 ---
 
-## 4. Quickstart with Docker Compose
+## Deployment with Docker Compose
 
-1. **Configure Environment:**
+`docker-compose.yml` uses the GitHub repository URLs directly for the `backend` and `frontend` build contexts, so it can be deployed standalone in Dockge, Portainer, or Docker CLI without cloning the repository first.
+
+1. **Clone (optional if running via Dockge/Portainer):**
+   ```bash
+   git clone https://github.com/PR14-cell/patient-services.git
+   cd patient-services
+   ```
+2. **Configure environment:**
    ```bash
    cp .env.example .env
    ```
-2. **Launch Services:**
+   When running with `APP_ENV=production`, the backend refuses to start if placeholder values are still set for `SECRET_KEY`, `ENCRYPTION_KEY_SECRET`, `BLIND_INDEX_PEPPER`, or the `POSTGRES_PASSWORD` in `DATABASE_URL`.
+3. **Launch services:**
    ```bash
    docker compose up -d --build
    ```
-3. **Access Application:**
-   - Frontend: [http://localhost:3000](http://localhost:3000)
-   - Backend API Docs: [http://localhost:8000/docs](http://localhost:8000/docs)
-   - First-time launch automatically redirects to `/setup` to initialize the primary Administrator account.
+4. **Update later:**
+   ```bash
+   git pull origin master && docker compose up -d --build
+   ```
+   (Or trigger a redeploy in Dockge/Portainer.)
+
+### URLs
+
+- **Frontend:** http://localhost:3000 (unauthenticated users are redirected directly to `/login`, or `/setup` on first launch)
+- **Backend Health:** http://localhost:8000/api/v1/health
+- **API Docs:** http://localhost:8000/api/v1/docs
+
+### Key Environment Variables
+
+| Variable | Description |
+| :--- | :--- |
+| `APP_ENV` | `development` or `production` (enforces non-default secrets and strict DB startup in production) |
+| `REPORTING_TIMEZONE` | Organization work-date timezone (default: `America/New_York`) |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL connection credentials |
+| `SECRET_KEY`, `ENCRYPTION_KEY_SECRET`, `BLIND_INDEX_PEPPER` | Required strong unique secrets for production |
+| `WEB_CONCURRENCY` | Uvicorn worker count in the backend container (default: `2`) |
+| `CORS_ORIGINS`, `COOKIE_SECURE`, `COOKIE_SAMESITE` | Cross-origin and cookie settings |
+
+---
+
+## Local Verification
+
+```bash
+# Backend tests
+cd backend
+pytest -q
+
+# Frontend typecheck and production build
+cd frontend
+npx tsc --noEmit
+npm run build
+```
