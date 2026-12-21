@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.models.appointment import Appointment
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
+from app.models.organization import Organization
 from app.models.patient import Patient
 from app.models.practice import Practice
 from app.models.production import ProductionLedger
@@ -48,11 +49,25 @@ async def process_patient_interaction(
     practice_id = interaction_in.practice_id or patient.practice_id
     practice_query = select(Practice).where(Practice.id == practice_id)
     practice = (await db.execute(practice_query)).scalar_one_or_none()
-    if not practice:
-        raise ValueError(f"Practice with ID {practice_id} not found.")
+    if not practice or not practice.is_active:
+        raise ValueError(f"Practice with ID {practice_id} not found or inactive.")
+
+    # Never trust a practice_id supplied by the browser: interactions must use
+    # the active practice assigned to the patient.
+    if practice.id != patient.practice_id:
+        raise ValueError("Selected practice does not match the patient's assigned practice.")
+
+    organization = (await db.execute(
+        select(Organization).where(Organization.id == practice.organization_id)
+    )).scalar_one_or_none()
+    if not organization or not organization.is_active:
+        raise ValueError("The patient's organization is not active.")
 
     organization_id = practice.organization_id
-    work_date = get_current_work_date()
+    try:
+        work_date = datetime.now(ZoneInfo(practice.time_zone)).date()
+    except Exception as exc:
+        raise ValueError(f"Invalid timezone configured for practice {practice.id}.") from exc
     now_utc = datetime.now(timezone.utc)
 
     # 2. Determine Follow-up Sequence
@@ -60,10 +75,18 @@ async def process_patient_interaction(
     originating_task = None
 
     if interaction_in.originating_follow_up_id:
-        task_query = select(FollowUpTask).where(FollowUpTask.id == interaction_in.originating_follow_up_id)
+        task_query = select(FollowUpTask).where(
+            FollowUpTask.id == interaction_in.originating_follow_up_id
+        ).with_for_update()
         originating_task = (await db.execute(task_query)).scalar_one_or_none()
-        if originating_task:
-            sequence_id = originating_task.sequence_id
+        if not originating_task:
+            raise ValueError("Originating follow-up task was not found.")
+        if (
+            originating_task.patient_id != patient.id
+            or originating_task.practice_id != practice.id
+        ):
+            raise ValueError("Originating follow-up task does not belong to this patient and practice.")
+        sequence_id = originating_task.sequence_id
     else:
         # Check if there is an active sequence for this patient
         active_task_query = (

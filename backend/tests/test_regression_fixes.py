@@ -125,6 +125,14 @@ async def test_management_metrics_drilldown_reports_and_org_branding(client: Asy
     ).scalar_one()
     assert audit_row.new_values["new_name"] == "Sunrise Care Network"
 
+    # With multiple active practices, patient creation must require an explicit practice.
+    ambiguous_create = await client.post(
+        "/api/v1/patients",
+        headers=admin_headers,
+        json={"full_name": "Ambiguous Practice Patient", "phone_number": "555-201-0099"},
+    )
+    assert ambiguous_create.status_code == 400
+
     # Create patients in Clinic North and Clinic South
     pat_n = (
         await client.post(
@@ -146,6 +154,20 @@ async def test_management_metrics_drilldown_reports_and_org_branding(client: Asy
     assert dir_res.status_code == 200
     assert len(dir_res.json()) == 1
     assert dir_res.json()[0]["full_name"] == "South Patient"
+
+    # The API must reject a browser-supplied practice that differs from the patient's practice.
+    wrong_practice = await client.post(
+        "/api/v1/interactions",
+        headers=admin_headers,
+        json={
+            "patient_id": pat_n["id"],
+            "practice_id": str(p2.id),
+            "call_direction": "Incoming",
+            "call_outcome": "Confirmed",
+            "notes": "This must be rejected because the practice does not own the patient",
+        },
+    )
+    assert wrong_practice.status_code == 400
 
     # Admin records interaction on North Patient; Beta Agent records on South Patient
     i_n = await client.post(
