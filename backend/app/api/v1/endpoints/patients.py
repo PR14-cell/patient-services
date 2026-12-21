@@ -13,6 +13,7 @@ from app.db.session import get_db
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
+from app.models.organization import Organization
 from app.models.practice import Practice
 from app.models.user import User
 from app.permissions.rbac import require_permission
@@ -250,13 +251,31 @@ async def create_patient(
     req_id = getattr(request.state, "request_id", None)
     ip = get_client_ip(request)
 
-    # Resolve practice
+    # Resolve and validate the practice before writing any patient data.
     practice_id = patient_in.practice_id
-    if not practice_id:
-        practice_stmt = select(Practice.id).where(Practice.is_active.is_(True)).limit(1)
-        practice_id = (await db.execute(practice_stmt)).scalar_one_or_none()
-        if not practice_id:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active practice configured.")
+    if practice_id:
+        practice = (await db.execute(
+            select(Practice).where(Practice.id == practice_id, Practice.is_active.is_(True))
+        )).scalar_one_or_none()
+        if not practice:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected practice was not found or is inactive.")
+    else:
+        active_practices = (await db.execute(
+            select(Practice).where(Practice.is_active.is_(True)).limit(2)
+        )).scalars().all()
+        if len(active_practices) != 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Select a practice explicitly; an automatic default is only available when exactly one active practice exists.",
+            )
+        practice = active_practices[0]
+        practice_id = practice.id
+
+    organization = (await db.execute(
+        select(Organization).where(Organization.id == practice.organization_id, Organization.is_active.is_(True))
+    )).scalar_one_or_none()
+    if not organization:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected practice belongs to an inactive organization.")
 
     norm_phone = normalize_phone_number(patient_in.phone_number)
 
