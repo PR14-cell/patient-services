@@ -1,0 +1,122 @@
+"""Ensures the database schema is up to date before Uvicorn starts.
+
+Safe and idempotent for:
+1. Fresh databases (creates tables via SQLAlchemy metadata + stamps Alembic head).
+2. Existing Alembic-managed databases (runs `alembic upgrade head`).
+3. Legacy databases originally initialized via `create_all` (no `alembic_version` row):
+   adds any missing tables/columns idempotently and stamps Alembic head.
+"""
+import asyncio
+import logging
+import os
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import inspect, text
+
+from app.db.base import Base
+import app.models  # noqa: F401 - register all ORM models
+from app.db.session import async_engine
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] [ensure_schema]: %(message)s")
+logger = logging.getLogger(__name__)
+
+
+def _column_names(sync_conn, table_name: str) -> set[str]:
+    insp = inspect(sync_conn)
+    if table_name not in insp.get_table_names():
+        return set()
+    return {col["name"] for col in insp.get_columns(table_name)}
+
+
+def _ensure_missing_columns(sync_conn) -> None:
+    """Idempotently adds columns introduced in migrations 0003–0008 if absent."""
+    dialect = sync_conn.dialect.name
+    json_type = "JSONB" if dialect == "postgresql" else "JSON"
+    uuid_type = "UUID" if dialect == "postgresql" else "VARCHAR(36)"
+
+    # Ensure any newly introduced tables exist (e.g. note_templates, backup_codes, password_reset_tokens)
+    Base.metadata.create_all(bind=sync_conn)
+
+    migrations: list[tuple[str, str, str]] = [
+        ("users", "custom_call_sources", f"ALTER TABLE users ADD COLUMN custom_call_sources {json_type}"),
+        ("users", "hidden_note_template_ids", f"ALTER TABLE users ADD COLUMN hidden_note_template_ids {json_type}"),
+        ("note_templates", "user_id", f"ALTER TABLE note_templates ADD COLUMN user_id {uuid_type}"),
+        ("patients", "phone_number_bindex", "ALTER TABLE patients ADD COLUMN phone_number_bindex VARCHAR(64)"),
+        ("patients", "phone_number_last4", "ALTER TABLE patients ADD COLUMN phone_number_last4 VARCHAR(4)"),
+    ]
+
+    for table, col, ddl in migrations:
+        cols = _column_names(sync_conn, table)
+        if cols and col not in cols:
+            logger.info("Adding missing column %s.%s", table, col)
+            sync_conn.execute(text(ddl))
+
+    # Widen patients.phone_number to VARCHAR(512) on PostgreSQL for AES-256-GCM ciphertext
+    if dialect == "postgresql":
+        insp = inspect(sync_conn)
+        if "patients" in insp.get_table_names():
+            for c in insp.get_columns("patients"):
+                if c["name"] == "phone_number":
+                    length = getattr(c["type"], "length", None)
+                    if length is not None and length < 512:
+                        logger.info("Widening patients.phone_number from %s to 512", length)
+                        sync_conn.execute(text("ALTER TABLE patients ALTER COLUMN phone_number TYPE VARCHAR(512)"))
+                    break
+
+        for idx_ddl in (
+            "CREATE INDEX IF NOT EXISTS ix_note_templates_user_id ON note_templates (user_id)",
+            "CREATE INDEX IF NOT EXISTS ix_patients_phone_number_bindex ON patients (phone_number_bindex)",
+            "CREATE INDEX IF NOT EXISTS ix_patients_phone_number_last4 ON patients (phone_number_last4)",
+        ):
+            sync_conn.execute(text(idx_ddl))
+
+
+def _has_alembic_version(sync_conn) -> bool:
+    insp = inspect(sync_conn)
+    if "alembic_version" not in insp.get_table_names():
+        return False
+    row = sync_conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).first()
+    return row is not None
+
+
+async def _check_has_version() -> bool:
+    async with async_engine.begin() as conn:
+        result = await conn.run_sync(_has_alembic_version)
+    await async_engine.dispose()
+    return result
+
+
+async def _sync_schema() -> None:
+    async with async_engine.begin() as conn:
+        await conn.run_sync(_ensure_missing_columns)
+    await async_engine.dispose()
+
+
+def main() -> None:
+    backend_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    alembic_cfg = Config(os.path.join(backend_root, "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", os.path.join(backend_root, "migrations"))
+
+    # Note: command.upgrade/stamp run migrations/env.py which calls asyncio.run(),
+    # so they must be invoked outside any running event loop.
+    has_version = asyncio.run(_check_has_version())
+
+    if has_version:
+        logger.info("Running alembic upgrade head...")
+        command.upgrade(alembic_cfg, "head")
+        # Double-check all expected columns/tables exist even if version was previously stamped manually
+        asyncio.run(_sync_schema())
+    else:
+        logger.info("No alembic_version found; syncing schema and stamping head...")
+        asyncio.run(_sync_schema())
+        command.stamp(alembic_cfg, "head")
+
+    logger.info("Database schema is up to date.")
+
+
+if __name__ == "__main__":
+    main()
