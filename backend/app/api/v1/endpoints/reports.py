@@ -4,12 +4,12 @@ from datetime import date
 import io
 from typing import Optional
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_client_ip, get_current_active_user
 from app.core.security import sanitize_for_spreadsheet
 from app.db.session import get_db
 from app.models.interaction import PatientInteraction
@@ -17,6 +17,7 @@ from app.models.patient import Patient
 from app.models.production import ProductionLedger
 from app.models.user import User
 from app.permissions.rbac import get_user_permissions
+from app.services.audit_service import record_audit_event
 from app.services.export_service import (
     _format_local_time,
     generate_daily_production_excel,
@@ -31,6 +32,7 @@ MAX_EXPORT_ROWS = 10000
 
 @router.get("/export/interactions", summary="Export Full Interaction History (.xlsx)")
 async def export_interaction_history(
+    request: Request,
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     employee_id: Optional[uuid.UUID] = Query(None),
@@ -80,6 +82,17 @@ async def export_interaction_history(
     excel_stream = await asyncio.to_thread(
         generate_interaction_history_excel, interactions, can_export_all
     )
+    await record_audit_event(
+        db=db,
+        action="REPORT_EXPORTED",
+        entity_type="Report",
+        entity_id="interactions_xlsx",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"format": "xlsx", "row_count": len(interactions), "start_date": str(start_date) if start_date else None, "end_date": str(end_date) if end_date else None},
+    )
+    await db.commit()
 
     filename = f"interaction_history_{get_current_work_date().strftime('%Y%m%d')}.xlsx"
     return Response(
@@ -91,6 +104,7 @@ async def export_interaction_history(
 
 @router.get("/export/daily-production", summary="Export Deduplicated Daily Production (.xlsx)")
 async def export_daily_production(
+    request: Request,
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     employee_id: Optional[uuid.UUID] = Query(None),
@@ -133,6 +147,17 @@ async def export_daily_production(
             detail=f"Export exceeds {MAX_EXPORT_ROWS:,} rows. Narrow the date range or add filters.",
         )
     excel_stream = await asyncio.to_thread(generate_daily_production_excel, ledgers)
+    await record_audit_event(
+        db=db,
+        action="REPORT_EXPORTED",
+        entity_type="Report",
+        entity_id="daily_production_xlsx",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"format": "xlsx", "row_count": len(ledgers), "start_date": str(start_date) if start_date else None, "end_date": str(end_date) if end_date else None},
+    )
+    await db.commit()
 
     filename = f"daily_production_{get_current_work_date().strftime('%Y%m%d')}.xlsx"
     return Response(
@@ -144,6 +169,7 @@ async def export_daily_production(
 
 @router.get("/export/interactions/csv", summary="Export Full Interaction History (.csv)")
 async def export_interaction_history_csv(
+    request: Request,
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     employee_id: Optional[uuid.UUID] = Query(None),
@@ -210,6 +236,17 @@ async def export_interaction_history_csv(
             "Yes" if item.is_production_credited else "No",
         ])
 
+    await record_audit_event(
+        db=db,
+        action="REPORT_EXPORTED",
+        entity_type="Report",
+        entity_id="interactions_csv",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"format": "csv", "row_count": len(interactions), "start_date": str(start_date) if start_date else None, "end_date": str(end_date) if end_date else None},
+    )
+    await db.commit()
     filename = f"interaction_history_{get_current_work_date().strftime('%Y%m%d')}.csv"
     return Response(
         content=buf.getvalue(),
@@ -220,6 +257,7 @@ async def export_interaction_history_csv(
 
 @router.get("/export/daily-production/csv", summary="Export Daily Production (.csv)")
 async def export_daily_production_csv(
+    request: Request,
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     employee_id: Optional[uuid.UUID] = Query(None),
@@ -272,6 +310,17 @@ async def export_daily_production_csv(
             sanitize_for_spreadsheet(inter.notes if inter else ""),
         ])
 
+    await record_audit_event(
+        db=db,
+        action="REPORT_EXPORTED",
+        entity_type="Report",
+        entity_id="daily_production_csv",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"format": "csv", "row_count": len(ledgers), "start_date": str(start_date) if start_date else None, "end_date": str(end_date) if end_date else None},
+    )
+    await db.commit()
     filename = f"daily_production_{get_current_work_date().strftime('%Y%m%d')}.csv"
     return Response(
         content=buf.getvalue(),

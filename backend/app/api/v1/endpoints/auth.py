@@ -130,16 +130,45 @@ async def login(
     if not user:
         verify_password(login_in.password, DUMMY_ARGON2_HASH)
         await record_login_attempt(db, login_in.email, ip, is_successful=False, failure_reason="User not found")
+        await record_audit_event(
+            db=db,
+            action="USER_LOGIN_FAILED",
+            entity_type="User",
+            entity_id=None,
+            ip_address=ip,
+            request_id=req_id,
+            new_values={"reason": "invalid_credentials"},
+        )
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 
     if not user.is_active or user.deactivated_at is not None:
         await record_login_attempt(db, login_in.email, ip, is_successful=False, failure_reason="Account deactivated")
+        await record_audit_event(
+            db=db,
+            action="USER_LOGIN_FAILED",
+            entity_type="User",
+            entity_id=str(user.id),
+            target_user_id=user.id,
+            ip_address=ip,
+            request_id=req_id,
+            new_values={"reason": "account_deactivated"},
+        )
         await db.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated. Contact management.")
 
     if not verify_password(login_in.password, user.password_hash):
         await record_login_attempt(db, login_in.email, ip, is_successful=False, failure_reason="Invalid password")
+        await record_audit_event(
+            db=db,
+            action="USER_LOGIN_FAILED",
+            entity_type="User",
+            entity_id=str(user.id),
+            target_user_id=user.id,
+            ip_address=ip,
+            request_id=req_id,
+            new_values={"reason": "invalid_credentials"},
+        )
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 

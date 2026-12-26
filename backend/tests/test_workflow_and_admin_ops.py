@@ -20,47 +20,119 @@ async def test_note_templates_crud_and_rbac(
     client: AsyncClient,
     test_admin: User,
     test_employee: User,
+    test_employee_two: User,
 ):
-    # Employee can read active templates but cannot mutate
+    # Admin creates a global template
+    admin_headers = await _login(client, test_admin.email, "AdminPass123!")
+    g_created = await client.post(
+        "/api/v1/note-templates",
+        headers=admin_headers,
+        json={"title": "Global Follow-up", "content": "Sent follow-up reminder.", "category": "Outreach", "is_global": True},
+    )
+    assert g_created.status_code == 201
+    global_id = g_created.json()["id"]
+    assert g_created.json()["is_global"] is True
+    assert g_created.json()["user_id"] is None
+
+    # Employee can read global template, CANNOT create global or edit/delete global
     emp_headers = await _login(client, test_employee.email, "EmpPass12345!")
     list_emp = await client.get("/api/v1/note-templates")
     assert list_emp.status_code == 200
+    assert any(t["id"] == global_id for t in list_emp.json())
 
-    deny_create = await client.post(
+    deny_global = await client.post(
         "/api/v1/note-templates",
         headers=emp_headers,
-        json={"title": "Unauthorized", "content": "Nope", "category": "General"},
+        json={"title": "Sneaky Global", "content": "Nope", "is_global": True},
     )
-    assert deny_create.status_code == 403
+    assert deny_global.status_code == 403
+    assert (await client.patch(f"/api/v1/note-templates/{global_id}", headers=emp_headers, json={"title": "Hack"})).status_code == 403
+    assert (await client.delete(f"/api/v1/note-templates/{global_id}", headers=emp_headers)).status_code == 403
 
-    # Admin full CRUD
-    admin_headers = await _login(client, test_admin.email, "AdminPass123!")
-    created = await client.post(
+    # Employee CAN create and edit their own personal template
+    p_created = await client.post(
         "/api/v1/note-templates",
-        headers=admin_headers,
-        json={"title": "Follow-up Sent", "content": "Sent follow-up reminder.", "category": "Outreach"},
+        headers=emp_headers,
+        json={"title": "My Personal Note", "content": "Checked portal status.", "category": "Personal"},
     )
-    assert created.status_code == 201
-    tpl_id = created.json()["id"]
+    assert p_created.status_code == 201
+    personal_id = p_created.json()["id"]
+    assert p_created.json()["is_global"] is False
+    assert p_created.json()["user_id"] == str(test_employee.id)
 
-    updated = await client.patch(
-        f"/api/v1/note-templates/{tpl_id}",
-        headers=admin_headers,
-        json={"title": "Follow-up Sent v2", "is_active": False},
+    p_updated = await client.patch(
+        f"/api/v1/note-templates/{personal_id}",
+        headers=emp_headers,
+        json={"title": "My Personal Note v2", "content": "Updated personal note."},
     )
-    assert updated.status_code == 200
-    assert updated.json()["is_active"] is False
+    assert p_updated.status_code == 200
+    assert p_updated.json()["title"] == "My Personal Note v2"
 
-    # Inactive hidden from non-admin even with include_inactive=true
-    await _login(client, test_employee.email, "EmpPass12345!")
-    emp_list_after = await client.get("/api/v1/note-templates?include_inactive=true")
-    assert emp_list_after.status_code == 200
-    assert all(t["id"] != tpl_id for t in emp_list_after.json())
+    # Second employee CANNOT see, edit, or delete employee one's personal template
+    emp2_headers = await _login(client, test_employee_two.email, "EmpPass12345!")
+    emp2_list = await client.get("/api/v1/note-templates?include_inactive=true")
+    assert emp2_list.status_code == 200
+    assert any(t["id"] == global_id for t in emp2_list.json())
+    assert all(t["id"] != personal_id for t in emp2_list.json())
+    assert (await client.patch(f"/api/v1/note-templates/{personal_id}", headers=emp2_headers, json={"title": "Steal"})).status_code == 403
+    assert (await client.delete(f"/api/v1/note-templates/{personal_id}", headers=emp2_headers)).status_code == 403
 
-    # Admin deletes template
+    # Admin can inspect all users' templates with scope=all
     admin_headers = await _login(client, test_admin.email, "AdminPass123!")
-    deleted = await client.delete(f"/api/v1/note-templates/{tpl_id}", headers=admin_headers)
-    assert deleted.status_code == 200
+    all_res = await client.get("/api/v1/note-templates?scope=all&include_inactive=true")
+    assert all_res.status_code == 200
+    ids = {t["id"] for t in all_res.json()}
+    assert global_id in ids and personal_id in ids
+
+    # Employee 1 hides and overrides the global template for their own login only (while it's active)
+    emp_headers = await _login(client, test_employee.email, "EmpPass12345!")
+    hide_res = await client.post(f"/api/v1/note-templates/{global_id}/hide", headers=emp_headers)
+    assert hide_res.status_code == 200
+    emp1_after_hide = await client.get("/api/v1/note-templates")
+    assert all(t["id"] != global_id for t in emp1_after_hide.json())
+
+    # Restore defaults brings it back for Employee 1
+    assert (await client.post("/api/v1/note-templates/reset-defaults", headers=emp_headers)).status_code == 200
+    emp1_restored = await client.get("/api/v1/note-templates")
+    assert any(t["id"] == global_id for t in emp1_restored.json())
+
+    # Override creates a personal copy and hides the global original for Employee 1 only
+    ov = await client.post(
+        f"/api/v1/note-templates/{global_id}/override",
+        headers=emp_headers,
+        json={"title": "My Custom Global", "content": "Custom text for emp1."},
+    )
+    assert ov.status_code == 201
+    ov_id = ov.json()["id"]
+    assert ov.json()["is_global"] is False
+    emp1_after_ov = await client.get("/api/v1/note-templates")
+    assert any(t["id"] == ov_id for t in emp1_after_ov.json())
+    assert all(t["id"] != global_id for t in emp1_after_ov.json())
+
+    # Employee 2 still sees the original untouched global template and NOT Employee 1's override
+    await _login(client, test_employee_two.email, "EmpPass12345!")
+    emp2_check = await client.get("/api/v1/note-templates")
+    assert any(t["id"] == global_id for t in emp2_check.json())
+    assert all(t["id"] != ov_id for t in emp2_check.json())
+
+    # Admin marks global inactive -> hidden from non-admins even with include_inactive=true
+    admin_headers = await _login(client, test_admin.email, "AdminPass123!")
+    g_updated = await client.patch(
+        f"/api/v1/note-templates/{global_id}",
+        headers=admin_headers,
+        json={"is_active": False},
+    )
+    assert g_updated.status_code == 200
+    await _login(client, test_employee_two.email, "EmpPass12345!")
+    emp2_list_after = await client.get("/api/v1/note-templates?include_inactive=true")
+    assert all(t["id"] != global_id for t in emp2_list_after.json())
+
+    # Employee deletes own personal templates; Admin deletes global template
+    emp_headers = await _login(client, test_employee.email, "EmpPass12345!")
+    assert (await client.delete(f"/api/v1/note-templates/{personal_id}", headers=emp_headers)).status_code == 200
+    assert (await client.delete(f"/api/v1/note-templates/{ov_id}", headers=emp_headers)).status_code == 200
+    admin_headers = await _login(client, test_admin.email, "AdminPass123!")
+    assert (await client.delete(f"/api/v1/note-templates/{global_id}", headers=admin_headers)).status_code == 200
 
 
 @pytest.mark.asyncio

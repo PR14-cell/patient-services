@@ -44,6 +44,11 @@ uploads/
 backend/uploads/
 backups/
 *.dump
+*.sql
+*.bak
+*.enc
+*.key
+*.pem
 *.tar.gz
 
 # Node.js & Next.js

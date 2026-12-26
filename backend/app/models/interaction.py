@@ -16,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, UUIDPrimaryKeyMixin, TimestampMixin
+from app.db.encrypted_types import EncryptedText
 
 
 class PatientInteraction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -64,7 +65,7 @@ class PatientInteraction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     call_source: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)  # Mandatory when Outgoing
     attempt_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     call_outcome: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
-    notes: Mapped[str] = mapped_column(Text, nullable=False)
+    notes: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
 
     # Conditional outcome fields
     appointment_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)

@@ -5,9 +5,17 @@ from app.core.middleware import request_id_ctx_var
 
 SENSITIVE_PATTERNS = [
     (re.compile(r'("password"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_PASSWORD]\2'),
+    (re.compile(r'("temporary_password"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_PASSWORD]\2'),
     (re.compile(r'("token"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_TOKEN]\2'),
+    (re.compile(r'("reset_token"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_TOKEN]\2'),
+    (re.compile(r'("backup_code"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_CODE]\2'),
+    (re.compile(r'("recovery_code"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_CODE]\2'),
     (re.compile(r'(Bearer\s+)[A-Za-z0-9\-\._~\+\/]+=*', re.IGNORECASE), r'\1[REDACTED_TOKEN]'),
     (re.compile(r'("account_number"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_ACCOUNT]\2'),
+    (re.compile(r'("phone_number"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_PHONE]\2'),
+    (re.compile(r'("phone"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_PHONE]\2'),
+    (re.compile(r'("notes"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_NOTES]\2'),
+    (re.compile(r'("full_name"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_NAME]\2'),
     (re.compile(r'("ssn"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_SSN]\2'),
     (re.compile(r'("dob"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_DOB]\2'),
     (re.compile(r'("otp"\s*:\s*")[^"]+(")', re.IGNORECASE), r'\1[REDACTED_OTP]\2'),

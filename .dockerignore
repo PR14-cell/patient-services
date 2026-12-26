@@ -18,6 +18,13 @@
 **/dist
 **/build
 **/*.db
+**/*.sqlite
 **/*.sqlite3
+**/*.dump
+**/*.sql
+**/*.bak
+**/*.enc
+**/*.key
+**/*.pem
 **/backups
 **/uploads

@@ -12,7 +12,7 @@ class NoteTemplateBase(BaseModel):
 
 
 class NoteTemplateCreate(NoteTemplateBase):
-    pass
+    is_global: bool = False
 
 
 class NoteTemplateUpdate(BaseModel):
@@ -26,5 +26,8 @@ class NoteTemplateRead(NoteTemplateBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    user_id: Optional[uuid.UUID] = None
+    owner_name: Optional[str] = None
+    is_global: bool = True
     created_at: datetime
     updated_at: datetime

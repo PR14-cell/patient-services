@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     appointments,
     audit,
     auth,
+    call_sources,
     follow_ups,
     health,
     installation,
@@ -42,4 +43,5 @@ api_router.include_router(appointments.router)
 api_router.include_router(production.router)
 api_router.include_router(reports.router)
 api_router.include_router(note_templates.router)
+api_router.include_router(call_sources.router)
 api_router.include_router(admin_ops.router)

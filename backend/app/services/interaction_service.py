@@ -261,7 +261,7 @@ async def process_patient_interaction(
         db.add(appointment)
         await db.flush()
 
-    # 10. Audit Event
+    # 10. Audit Event (no raw PHI values such as name, phone, or notes)
     await record_audit_event(
         db=db,
         action="PATIENT_INTERACTION_RECORDED",
@@ -272,7 +272,6 @@ async def process_patient_interaction(
         request_id=request_id,
         new_values={
             "patient_id": str(patient.id),
-            "patient_name": patient.full_name,
             "call_direction": interaction.call_direction,
             "call_outcome": interaction.call_outcome,
             "attempt_number": interaction.attempt_number,

@@ -4,6 +4,7 @@ from typing import List, Optional
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, UUIDPrimaryKeyMixin, TimestampMixin
+from app.db.encrypted_types import EncryptedString
 
 
 class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -17,7 +18,10 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
     )
     full_name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
-    phone_number: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    # Encrypted at rest (AES-256-GCM) with keyed HMAC blind index for exact search
+    phone_number: Mapped[str] = mapped_column(EncryptedString(512), nullable=False)
+    phone_number_bindex: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    phone_number_last4: Mapped[Optional[str]] = mapped_column(String(4), nullable=True, index=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)

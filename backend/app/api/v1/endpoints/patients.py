@@ -50,8 +50,16 @@ def _to_patient_read(p: Patient) -> PatientRead:
     )
 
 
+def _phone_index_fields(raw_phone: str) -> tuple[str, Optional[str], Optional[str]]:
+    norm_phone = normalize_phone_number(raw_phone)
+    digits = re.sub(r"\D", "", norm_phone or raw_phone or "")
+    phone_bindex = compute_blind_index(norm_phone) if norm_phone else None
+    phone_last4 = digits[-4:] if len(digits) >= 4 else (digits or None)
+    return norm_phone, phone_bindex, phone_last4
+
+
 def _build_patient_search_conditions(term: str) -> list:
-    """Builds multi-format search conditions across name, normalized/formatted phone, and account blind index."""
+    """Builds search conditions using name ILIKE and keyed HMAC blind indexes for encrypted phone/account."""
     clean = term.strip()
     digits = re.sub(r"\D", "", clean)
     norm_phone = normalize_phone_number(clean)
@@ -59,22 +67,20 @@ def _build_patient_search_conditions(term: str) -> list:
 
     conditions = [
         Patient.full_name.ilike(f"%{clean}%"),
-        Patient.phone_number.like(f"%{clean}%"),
     ]
     if norm_phone:
-        conditions.append(Patient.phone_number == norm_phone)
+        conditions.append(Patient.phone_number_bindex == compute_blind_index(norm_phone))
     if bindex:
         conditions.append(Patient.account_number_bindex == bindex)
 
     if len(digits) >= 10:
         last10 = digits[-10:]
-        formatted_paren = f"({last10[:3]}) {last10[3:6]}-{last10[6:]}"
-        formatted_dash = f"{last10[:3]}-{last10[3:6]}-{last10[6:]}"
-        conditions.append(Patient.phone_number.like(f"%{formatted_paren}%"))
-        conditions.append(Patient.phone_number.like(f"%{formatted_dash}%"))
-        conditions.append(Patient.phone_number.like(f"%{last10}%"))
+        # Support both +1-normalized and plain 10-digit blind indexes
+        conditions.append(Patient.phone_number_bindex == compute_blind_index(f"+1{last10}"))
+        conditions.append(Patient.phone_number_bindex == compute_blind_index(last10))
+        conditions.append(Patient.phone_number_last4 == last10[-4:])
     elif len(digits) >= 4:
-        conditions.append(Patient.phone_number.like(f"%{digits}%"))
+        conditions.append(Patient.phone_number_last4 == digits[-4:])
         conditions.append(Patient.account_number_last4 == digits[-4:])
 
     return conditions
@@ -204,15 +210,18 @@ async def detect_duplicate_patient(
     if phone:
         norm_phone = normalize_phone_number(phone)
         digits = re.sub(r"\D", "", phone)
-        phone_conds = [Patient.phone_number == norm_phone]
+        phone_conds = []
+        if norm_phone:
+            phone_conds.append(Patient.phone_number_bindex == compute_blind_index(norm_phone))
         if len(digits) >= 10:
             last10 = digits[-10:]
-            phone_conds.append(Patient.phone_number == f"({last10[:3]}) {last10[3:6]}-{last10[6:]}")
-            phone_conds.append(Patient.phone_number == f"{last10[:3]}-{last10[3:6]}-{last10[6:]}")
-        stmt = select(Patient).where(or_(*phone_conds))
-        phone_matches = (await db.execute(stmt)).scalars().all()
-        for p in phone_matches:
-            matches.append({"patient_id": str(p.id), "name": p.full_name, "matched_field": "phone_number"})
+            phone_conds.append(Patient.phone_number_bindex == compute_blind_index(f"+1{last10}"))
+            phone_conds.append(Patient.phone_number_bindex == compute_blind_index(last10))
+        if phone_conds:
+            stmt = select(Patient).where(or_(*phone_conds))
+            phone_matches = (await db.execute(stmt)).scalars().all()
+            for p in phone_matches:
+                matches.append({"patient_id": str(p.id), "name": p.full_name, "matched_field": "phone_number"})
 
     if account_number:
         bindex = compute_blind_index(account_number)
@@ -258,7 +267,7 @@ async def create_patient(
         if not practice_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active practice configured.")
 
-    norm_phone = normalize_phone_number(patient_in.phone_number)
+    norm_phone, phone_bindex, phone_last4 = _phone_index_fields(patient_in.phone_number)
 
     # Process optional account number
     enc_acc = None
@@ -274,6 +283,8 @@ async def create_patient(
         practice_id=practice_id,
         full_name=patient_in.full_name.strip(),
         phone_number=norm_phone,
+        phone_number_bindex=phone_bindex,
+        phone_number_last4=phone_last4,
         email=patient_in.email,
         address=patient_in.address,
         city=patient_in.city,
@@ -295,7 +306,7 @@ async def create_patient(
         user_id=current_user.id,
         ip_address=ip,
         request_id=req_id,
-        new_values={"full_name": new_patient.full_name, "phone": norm_phone},
+        new_values={"practice_id": str(practice_id), "has_account_number": bool(bindex_acc)},
     )
     await db.commit()
 
@@ -307,6 +318,7 @@ async def create_patient(
 @router.get("/{id}", response_model=PatientRead, summary="Get Patient by ID")
 async def get_patient(
     id: uuid.UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("patients:read")),
 ):
@@ -314,6 +326,16 @@ async def get_patient(
     patient = (await db.execute(stmt)).scalar_one_or_none()
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    await record_audit_event(
+        db=db,
+        action="PATIENT_VIEWED",
+        entity_type="Patient",
+        entity_id=str(patient.id),
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await db.commit()
     return _to_patient_read(patient)
 
 
@@ -323,7 +345,7 @@ async def update_patient(
     patient_in: PatientUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("patients:create")),
+    current_user: User = Depends(require_permission("patients:update")),
 ):
     stmt = select(Patient).options(selectinload(Patient.practice)).where(Patient.id == id)
     patient = (await db.execute(stmt)).scalar_one_or_none()
@@ -338,7 +360,10 @@ async def update_patient(
         digits = re.sub(r"\D", "", patient_in.phone_number)
         if len(digits) < 10:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Phone number must contain at least 10 digits.")
-        patient.phone_number = normalize_phone_number(patient_in.phone_number)
+        norm_phone, phone_bindex, phone_last4 = _phone_index_fields(patient_in.phone_number)
+        patient.phone_number = norm_phone
+        patient.phone_number_bindex = phone_bindex
+        patient.phone_number_last4 = phone_last4
         updated_fields.append("phone_number")
     if patient_in.email is not None:
         patient.email = patient_in.email
@@ -419,7 +444,7 @@ async def import_patients_csv(
             errors.append({"row": idx, "error": "phone_number must have at least 10 digits"})
             continue
 
-        norm_phone = normalize_phone_number(phone_raw)
+        norm_phone, phone_bindex, phone_last4 = _phone_index_fields(phone_raw)
         acc_raw = str(row.get("account_number") or "").strip()
         bindex = compute_blind_index(acc_raw) if acc_raw else None
 
@@ -441,6 +466,8 @@ async def import_patients_csv(
                 practice_id=pid,
                 full_name=full_name,
                 phone_number=norm_phone,
+                phone_number_bindex=phone_bindex,
+                phone_number_last4=phone_last4,
                 email=(str(row.get("email") or "").strip() or None),
                 address=(str(row.get("address") or "").strip() or None),
                 account_number_encrypted=encrypt_field(acc_raw) if acc_raw else None,

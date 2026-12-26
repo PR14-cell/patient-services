@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import uuid
 from typing import List, Optional
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy import Boolean, DateTime, ForeignKey, JSON, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.models.rbac import Role, UserRole
@@ -26,6 +26,10 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     deactivated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Per-user customizable Call Source options (NULL = default presets; [] = user cleared all)
+    custom_call_sources: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    # Global note template IDs hidden/replaced by this user (leaves global rows intact for others)
+    hidden_note_template_ids: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
 
     roles: Mapped[List[Role]] = relationship(
         Role,

@@ -11,6 +11,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, UUIDPrimaryKeyMixin, TimestampMixin
+from app.db.encrypted_types import EncryptedText
 
 
 class Appointment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -48,7 +49,7 @@ class Appointment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("appointments.id", ondelete="SET NULL"),
         nullable=True,
     )
-    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(EncryptedText(), nullable=True)
 
     # Relationships
     patient: Mapped["Patient"] = relationship("Patient", back_populates="appointments")

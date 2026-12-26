@@ -77,6 +77,9 @@ interface NoteTemplateItem {
   content: string;
   category: string;
   is_active: boolean;
+  user_id?: string | null;
+  owner_name?: string | null;
+  is_global: boolean;
   created_at: string;
 }
 
@@ -175,7 +178,9 @@ export default function AdminPage() {
   const [teamForm, setTeamForm] = useState({ name: "", description: "" });
   const [userForm, setUserForm] = useState({ email: "", full_name: "", employee_code: "", team_id: "", role_names: ["employee"], password: "" });
   const [targetForm, setTargetForm] = useState({ target_type: "User", user_id: "", team_id: "", target_value: "", effective_from: currentWorkDate });
-  const [templateForm, setTemplateForm] = useState({ title: "", category: "General", content: "", is_active: true });
+  const [templateForm, setTemplateForm] = useState({ title: "", category: "General", content: "", is_active: true, is_global: true });
+  const [templateScopeFilter, setTemplateScopeFilter] = useState<"global" | "all">("global");
+  const [templateUserFilter, setTemplateUserFilter] = useState<string>("");
 
   useEffect(() => {
     if (currentWorkDate) {
@@ -217,12 +222,19 @@ export default function AdminPage() {
 
   const loadNoteTemplates = useCallback(async () => {
     try {
-      const list = await apiClient.get<NoteTemplateItem[]>("/note-templates?include_inactive=true");
+      const params = new URLSearchParams({ include_inactive: "true" });
+      if (isAdmin && templateScopeFilter === "all") {
+        params.set("scope", "all");
+        if (templateUserFilter) params.set("user_id", templateUserFilter);
+      } else {
+        params.set("scope", "global");
+      }
+      const list = await apiClient.get<NoteTemplateItem[]>(`/note-templates?${params.toString()}`);
       setNoteTemplates(list || []);
     } catch (err: any) {
       showToast(err?.message || "Failed to load note templates", "error");
     }
-  }, []);
+  }, [isAdmin, templateScopeFilter, templateUserFilter]);
 
   const loadBackupStatus = useCallback(async () => {
     if (!isAdmin) return;
@@ -456,13 +468,14 @@ export default function AdminPage() {
           category: templateForm.category.trim() || "General",
           content: templateForm.content.trim(),
           is_active: templateForm.is_active,
+          is_global: isAdmin ? templateForm.is_global : false,
         });
         showToast("Template added", "success");
       }
       window.dispatchEvent(new CustomEvent("note_templates_updated"));
       setModalType(null);
       setEditingId(null);
-      setTemplateForm({ title: "", category: "General", content: "", is_active: true });
+      setTemplateForm({ title: "", category: "General", content: "", is_active: true, is_global: true });
       loadNoteTemplates();
     } catch (err: any) {
       setError(err?.message || "Failed to save template");
@@ -619,7 +632,7 @@ export default function AdminPage() {
               )}
               {activeTab === "templates" && isAdmin && (
                 <button
-                  onClick={() => { setEditingId(null); setTemplateForm({ title: "", category: "General", content: "", is_active: true }); setModalType("template"); setError(null); }}
+                  onClick={() => { setEditingId(null); setTemplateForm({ title: "", category: "General", content: "", is_active: true, is_global: true }); setModalType("template"); setError(null); }}
                   className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1.5 transition"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1096,67 +1109,120 @@ export default function AdminPage() {
           {/* TAB: NOTE TEMPLATES */}
           {activeTab === "templates" && (
             <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
-                    <th className="py-2.5 px-3">Title</th>
-                    <th className="py-2.5 px-3">Category</th>
-                    <th className="py-2.5 px-3">Content</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    {isAdmin && <th className="py-2.5 px-3 text-right">Actions</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {noteTemplates.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400">
-                        No note templates configured yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    noteTemplates.map((tpl) => (
-                      <tr key={tpl.id} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">{tpl.title}</td>
-                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{tpl.category}</td>
-                        <td className="py-2.5 px-3 text-slate-600 max-w-md truncate">{tpl.content}</td>
-                        <td className="py-2.5 px-3">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
-                            tpl.is_active ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"
-                          }`}>
-                            {tpl.is_active ? "Active" : "Inactive"}
-                          </span>
-                        </td>
-                        {isAdmin && (
-                          <td className="py-2.5 px-3 text-right space-x-2 whitespace-nowrap">
-                            <button
-                              onClick={() => {
-                                setEditingId(tpl.id);
-                                setTemplateForm({
-                                  title: tpl.title,
-                                  category: tpl.category,
-                                  content: tpl.content,
-                                  is_active: tpl.is_active,
-                                });
-                                setError(null);
-                                setModalType("template");
-                              }}
-                              className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
-                            >
-                              <Pencil className="w-3 h-3" /> Edit
-                            </button>
-                            <button
-                              onClick={() => handleDeleteTemplate(tpl)}
-                              className="inline-flex items-center gap-1 text-[11px] text-red-600 hover:underline font-medium"
-                            >
-                              <Trash2 className="w-3 h-3" /> Delete
-                            </button>
-                          </td>
-                        )}
-                      </tr>
-                    ))
+              {isAdmin && (
+                <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-md">
+                    <button
+                      type="button"
+                      onClick={() => { setTemplateScopeFilter("global"); setTemplateUserFilter(""); }}
+                      className={`px-2.5 py-1 rounded-sm font-medium transition cursor-pointer ${
+                        templateScopeFilter === "global" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Global Defaults
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTemplateScopeFilter("all")}
+                      className={`px-2.5 py-1 rounded-sm font-medium transition cursor-pointer ${
+                        templateScopeFilter === "all" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      All Users
+                    </button>
+                  </div>
+                  {templateScopeFilter === "all" && (
+                    <select
+                      value={templateUserFilter}
+                      onChange={(e) => setTemplateUserFilter(e.target.value)}
+                      className="px-2.5 py-1 border border-slate-300 rounded-md bg-white text-xs text-slate-700"
+                    >
+                      <option value="">All users &amp; global</option>
+                      {users.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.full_name}
+                        </option>
+                      ))}
+                    </select>
                   )}
-                </tbody>
-              </table>
+                </div>
+              )}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
+                      <th className="py-2.5 px-3 whitespace-nowrap">Title</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Scope</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Category</th>
+                      <th className="py-2.5 px-3 min-w-[200px]">Content</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                      {isAdmin && <th className="py-2.5 px-3 text-right whitespace-nowrap w-32">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {noteTemplates.length === 0 ? (
+                      <tr>
+                        <td colSpan={isAdmin ? 6 : 5} className="py-8 text-center text-slate-400">
+                          No note templates found.
+                        </td>
+                      </tr>
+                    ) : (
+                      noteTemplates.map((tpl) => (
+                        <tr key={tpl.id} className="hover:bg-slate-50/70 align-top">
+                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">{tpl.title}</td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                              tpl.is_global
+                                ? "bg-slate-100 text-slate-700 border-slate-200"
+                                : "bg-blue-50 text-blue-700 border-blue-200"
+                            }`}>
+                              {tpl.is_global ? "Global" : (tpl.owner_name || "Personal")}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{tpl.category}</td>
+                          <td className="py-2.5 px-3 text-slate-600 whitespace-normal break-words max-w-md">{tpl.content}</td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                              tpl.is_active ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"
+                            }`}>
+                              {tpl.is_active ? "Active" : "Inactive"}
+                            </span>
+                          </td>
+                          {isAdmin && (
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-3">
+                                <button
+                                  onClick={() => {
+                                    setEditingId(tpl.id);
+                                    setTemplateForm({
+                                      title: tpl.title,
+                                      category: tpl.category,
+                                      content: tpl.content,
+                                      is_active: tpl.is_active,
+                                      is_global: tpl.is_global,
+                                    });
+                                    setError(null);
+                                    setModalType("template");
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" /> Edit
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteTemplate(tpl)}
+                                  className="inline-flex items-center gap-1 text-[11px] text-red-600 hover:underline font-medium cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Delete
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -1488,6 +1554,12 @@ export default function AdminPage() {
                   <input type="checkbox" checked={templateForm.is_active} onChange={(e) => setTemplateForm({ ...templateForm, is_active: e.target.checked })} />
                   <span>Active (visible in Log Interaction modal)</span>
                 </label>
+                {isAdmin && !editingId && (
+                  <label className="flex items-center gap-2 text-slate-700">
+                    <input type="checkbox" checked={templateForm.is_global} onChange={(e) => setTemplateForm({ ...templateForm, is_global: e.target.checked })} />
+                    <span>Global template (visible to all users)</span>
+                  </label>
+                )}
               </div>
               <div className="p-3 bg-slate-50 border-t flex justify-end gap-2">
                 <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="px-3 py-1.5 border border-slate-300 rounded-md text-xs">Cancel</button>

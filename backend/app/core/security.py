@@ -87,6 +87,10 @@ def _get_aes_key() -> bytes:
     return key
 
 
+ENC_PREFIX = "enc:v1:"
+BACKUP_MAGIC = b"PSHBK1"
+
+
 def encrypt_field(plain_value: str) -> str:
     """Encrypts a string value using AES-256-GCM with a 12-byte random nonce."""
     if not plain_value:
@@ -103,13 +107,52 @@ def decrypt_field(encrypted_b64: str) -> str:
     """Decrypts an AES-256-GCM payload and returns the original plaintext."""
     if not encrypted_b64:
         return ""
+    raw = encrypted_b64[len(ENC_PREFIX):] if encrypted_b64.startswith(ENC_PREFIX) else encrypted_b64
     key = _get_aes_key()
     aesgcm = AESGCM(key)
-    payload = base64.b64decode(encrypted_b64)
+    payload = base64.b64decode(raw)
     nonce = payload[:12]
     ciphertext = payload[12:]
     decrypted_bytes = aesgcm.decrypt(nonce, ciphertext, None)
     return decrypted_bytes.decode("utf-8")
+
+
+def encrypt_field_versioned(plain_value: Optional[str]) -> Optional[str]:
+    """Encrypts a string with an `enc:v1:` prefix (idempotent if already encrypted)."""
+    if plain_value is None or plain_value == "":
+        return plain_value
+    if plain_value.startswith(ENC_PREFIX):
+        return plain_value
+    return f"{ENC_PREFIX}{encrypt_field(plain_value)}"
+
+
+def decrypt_field_versioned(stored_value: Optional[str]) -> Optional[str]:
+    """Decrypts `enc:v1:` payloads; returns legacy plaintext unchanged during migration."""
+    if stored_value is None or stored_value == "":
+        return stored_value
+    if not stored_value.startswith(ENC_PREFIX):
+        return stored_value
+    return decrypt_field(stored_value)
+
+
+def encrypt_bytes(data: bytes) -> bytes:
+    """Encrypts binary data (e.g. database backups) with AES-256-GCM + magic header."""
+    key = _get_aes_key()
+    aesgcm = AESGCM(key)
+    nonce = os.urandom(12)
+    ciphertext = aesgcm.encrypt(nonce, data, BACKUP_MAGIC)
+    return BACKUP_MAGIC + nonce + ciphertext
+
+
+def decrypt_bytes(payload: bytes) -> bytes:
+    """Decrypts a backup payload produced by encrypt_bytes."""
+    if not payload.startswith(BACKUP_MAGIC) or len(payload) < len(BACKUP_MAGIC) + 12 + 16:
+        raise ValueError("Invalid or corrupted encrypted backup format.")
+    offset = len(BACKUP_MAGIC)
+    nonce = payload[offset:offset + 12]
+    ciphertext = payload[offset + 12:]
+    key = _get_aes_key()
+    return AESGCM(key).decrypt(nonce, ciphertext, BACKUP_MAGIC)
 
 
 encrypt_secret = encrypt_field

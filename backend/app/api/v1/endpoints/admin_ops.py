@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_client_ip
 from app.core.config import settings
+from app.core.security import encrypt_bytes
 from app.db.session import get_db
 from app.models.user import User
 from app.permissions.rbac import require_role
@@ -34,7 +35,7 @@ def _get_latest_backup_info() -> dict:
     candidates = [
         os.path.join(backup_dir, f)
         for f in os.listdir(backup_dir)
-        if f.endswith((".db", ".dump", ".sql", ".json")) and os.path.isfile(os.path.join(backup_dir, f))
+        if f.endswith((".db", ".dump", ".sql", ".json", ".enc")) and os.path.isfile(os.path.join(backup_dir, f))
     ]
     if not candidates:
         return {"last_backup_at": None, "last_backup_size_bytes": None, "last_backup_filename": None}
@@ -127,9 +128,12 @@ async def download_database_backup(
                     os.unlink(tmp_path)
 
             return Response(
-                content=content,
+                content=encrypt_bytes(content),
                 media_type="application/octet-stream",
-                headers={"Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.db"'},
+                headers={
+                    "Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.db.enc"',
+                    "X-Backup-Encrypted": "AES-256-GCM",
+                },
             )
     else:
         # PostgreSQL: try pg_dump first, otherwise export a safe JSON operational snapshot (no password hashes/secrets)
@@ -143,9 +147,12 @@ async def download_database_backup(
                 with open(tmp_path, "rb") as f:
                     content = f.read()
                 return Response(
-                    content=content,
+                    content=encrypt_bytes(content),
                     media_type="application/octet-stream",
-                    headers={"Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.dump"'},
+                    headers={
+                        "Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.dump.enc"',
+                        "X-Backup-Encrypted": "AES-256-GCM",
+                    },
                 )
         except FileNotFoundError:
             pass
@@ -177,8 +184,12 @@ async def download_database_backup(
         except Exception:
             snapshot["tables"][tbl] = []
 
+    encrypted_snapshot = encrypt_bytes(json.dumps(snapshot, default=str, indent=2).encode("utf-8"))
     return Response(
-        content=json.dumps(snapshot, default=str, indent=2),
-        media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.json"'},
+        content=encrypted_snapshot,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.json.enc"',
+            "X-Backup-Encrypted": "AES-256-GCM",
+        },
     )

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { apiClient } from "@/lib/api";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
+import { MyNoteTemplatesModal } from "@/components/interactions/MyNoteTemplatesModal";
+import { ManageCallSourcesModal } from "@/components/interactions/ManageCallSourcesModal";
 import {
   Search,
   UserPlus,
@@ -15,6 +17,7 @@ import {
   CheckCircle2,
   X,
   Building2,
+  Settings2,
 } from "lucide-react";
 
 interface OpenFollowUp {
@@ -73,6 +76,9 @@ interface NoteTemplateItem {
   content: string;
   category: string;
   is_active: boolean;
+  user_id?: string | null;
+  owner_name?: string | null;
+  is_global?: boolean;
 }
 
 interface InteractionModalProps {
@@ -96,12 +102,18 @@ const CALL_SOURCE_PRESETS = [
 
 let cachedPractices: Practice[] | null = null;
 let cachedNoteTemplates: NoteTemplateItem[] | null = null;
+let cachedNoteTemplatesUserId: string | null = null;
+let cachedCallSources: string[] | null = null;
+let cachedCallSourcesUserId: string | null = null;
 if (typeof window !== "undefined") {
   window.addEventListener("practices_updated", () => {
     cachedPractices = null;
   });
   window.addEventListener("note_templates_updated", () => {
     cachedNoteTemplates = null;
+  });
+  window.addEventListener("call_sources_updated", () => {
+    cachedCallSources = null;
   });
 }
 
@@ -143,8 +155,11 @@ export function InteractionModal({
   const [practices, setPractices] = useState<Practice[]>([]);
   const [isLoadingPractices, setIsLoadingPractices] = useState(false);
 
-  // Quick note templates
+  // Quick note templates & personal call sources
   const [noteTemplates, setNoteTemplates] = useState<NoteTemplateItem[]>([]);
+  const [manageTemplatesOpen, setManageTemplatesOpen] = useState(false);
+  const [callSources, setCallSources] = useState<string[]>(CALL_SOURCE_PRESETS);
+  const [manageCallSourcesOpen, setManageCallSourcesOpen] = useState(false);
 
   // New Patient Form
   const [newPatient, setNewPatient] = useState({
@@ -208,24 +223,72 @@ export function InteractionModal({
       });
   }, [isOpen]);
 
-  // Load quick note templates (cached until note_templates_updated event fires)
+  // Load quick note templates (cached per user until note_templates_updated event fires)
   useEffect(() => {
     if (!isOpen) return;
-    if (cachedNoteTemplates) {
-      setNoteTemplates(cachedNoteTemplates);
-      return;
-    }
-    apiClient
-      .get<NoteTemplateItem[]>("/note-templates")
-      .then((data) => {
-        const list = (data || []).filter((t) => t.is_active);
-        cachedNoteTemplates = list;
-        setNoteTemplates(list);
-      })
-      .catch(() => {
-        setNoteTemplates([]);
-      });
-  }, [isOpen]);
+    const uid = user?.id || null;
+    const fetchTemplates = (force = false) => {
+      if (!force && cachedNoteTemplates && cachedNoteTemplatesUserId === uid) {
+        setNoteTemplates(cachedNoteTemplates);
+        return;
+      }
+      apiClient
+        .get<NoteTemplateItem[]>("/note-templates")
+        .then((data) => {
+          const list = (data || []).filter((t) => t.is_active);
+          cachedNoteTemplates = list;
+          cachedNoteTemplatesUserId = uid;
+          setNoteTemplates(list);
+        })
+        .catch(() => {
+          setNoteTemplates([]);
+        });
+    };
+    fetchTemplates(false);
+    const onTemplatesUpdated = () => fetchTemplates(true);
+    window.addEventListener("note_templates_updated", onTemplatesUpdated);
+    return () => {
+      window.removeEventListener("note_templates_updated", onTemplatesUpdated);
+    };
+  }, [isOpen, user?.id]);
+
+  // Load current user's personal call source options (cached per user)
+  useEffect(() => {
+    if (!isOpen) return;
+    const uid = user?.id || null;
+    const fetchSources = (force = false) => {
+      if (!force && cachedCallSources && cachedCallSourcesUserId === uid) {
+        setCallSources(cachedCallSources);
+        return;
+      }
+      apiClient
+        .get<{ sources: string[] }>("/call-sources")
+        .then((data) => {
+          const list = data?.sources ?? CALL_SOURCE_PRESETS;
+          cachedCallSources = list;
+          cachedCallSourcesUserId = uid;
+          setCallSources(list);
+        })
+        .catch(() => {
+          setCallSources(CALL_SOURCE_PRESETS);
+        });
+    };
+    fetchSources(false);
+    const onSourcesUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (Array.isArray(detail)) {
+        cachedCallSources = detail;
+        cachedCallSourcesUserId = uid;
+        setCallSources(detail);
+      } else {
+        fetchSources(true);
+      }
+    };
+    window.addEventListener("call_sources_updated", onSourcesUpdated);
+    return () => {
+      window.removeEventListener("call_sources_updated", onSourcesUpdated);
+    };
+  }, [isOpen, user?.id]);
 
   // Live duplicate patient warning when entering phone or account # on Step 2
   useEffect(() => {
@@ -979,9 +1042,19 @@ export function InteractionModal({
 
               {/* Call Source (Required when Outgoing) */}
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Call Source {callDirection === "Outgoing" && <span className="text-red-500">*</span>}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Call Source {callDirection === "Outgoing" && <span className="text-red-500">*</span>}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setManageCallSourcesOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>Edit list</span>
+                  </button>
+                </div>
                 <input
                   type="text"
                   list="call-source-presets"
@@ -992,7 +1065,7 @@ export function InteractionModal({
                   className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 />
                 <datalist id="call-source-presets">
-                  {CALL_SOURCE_PRESETS.map((src) => (
+                  {callSources.map((src) => (
                     <option key={src} value={src} />
                   ))}
                 </datalist>
@@ -1101,25 +1174,65 @@ export function InteractionModal({
                   <label className="block text-xs font-medium text-slate-700">
                     Interaction Notes <span className="text-red-500">*</span>
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => setManageTemplatesOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>Manage templates</span>
+                  </button>
                 </div>
                 {noteTemplates.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 mb-2">
-                    <span className="text-[11px] text-slate-400">Quick notes:</span>
-                    {noteTemplates.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() =>
-                          setNotes((prev) =>
-                            prev.trim() ? `${prev.trim()} ${tpl.content}` : tpl.content
-                          )
-                        }
-                        title={tpl.content}
-                        className="px-2 py-0.5 text-[11px] font-medium bg-slate-100 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 text-slate-700 border border-slate-200 rounded transition cursor-pointer"
-                      >
-                        + {tpl.title}
-                      </button>
-                    ))}
+                  <div className="space-y-1.5 mb-2">
+                    {noteTemplates.some((t) => t.is_global === false) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-blue-700">
+                          My notes:
+                        </span>
+                        {noteTemplates
+                          .filter((t) => t.is_global === false)
+                          .map((tpl) => (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() =>
+                                setNotes((prev) =>
+                                  prev.trim() ? `${prev.trim()} ${tpl.content}` : tpl.content
+                                )
+                              }
+                              title={tpl.content}
+                              className="px-2 py-0.5 text-[11px] font-medium bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded transition cursor-pointer"
+                            >
+                              + {tpl.title}
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                    {noteTemplates.some((t) => t.is_global !== false) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Default:
+                        </span>
+                        {noteTemplates
+                          .filter((t) => t.is_global !== false)
+                          .map((tpl) => (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() =>
+                                setNotes((prev) =>
+                                  prev.trim() ? `${prev.trim()} ${tpl.content}` : tpl.content
+                                )
+                              }
+                              title={tpl.content}
+                              className="px-2 py-0.5 text-[11px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded transition cursor-pointer"
+                            >
+                              + {tpl.title}
+                            </button>
+                          ))}
+                      </div>
+                    )}
                   </div>
                 )}
                 <textarea
@@ -1154,6 +1267,21 @@ export function InteractionModal({
         )}
 
       </div>
+
+      <MyNoteTemplatesModal
+        isOpen={manageTemplatesOpen}
+        onClose={() => setManageTemplatesOpen(false)}
+      />
+
+      <ManageCallSourcesModal
+        isOpen={manageCallSourcesOpen}
+        onClose={() => setManageCallSourcesOpen(false)}
+        onUpdated={(list) => {
+          cachedCallSources = list;
+          cachedCallSourcesUserId = user?.id || null;
+          setCallSources(list);
+        }}
+      />
     </div>
   );
 }

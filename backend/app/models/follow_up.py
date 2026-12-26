@@ -12,6 +12,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, UUIDPrimaryKeyMixin, TimestampMixin
+from app.db.encrypted_types import EncryptedText
 
 
 class FollowUpTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -58,7 +59,7 @@ class FollowUpTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     due_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     due_time: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
-    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(EncryptedText(), nullable=True)
 
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(

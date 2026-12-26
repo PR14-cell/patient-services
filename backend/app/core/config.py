@@ -54,12 +54,26 @@ class Settings(BaseSettings):
     )
     ENCRYPTION_KEY_SECRET: str = Field(
         default="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-        description="Base64-encoded 256-bit AES key for PHI field encryption",
+        description="Base64-encoded 256-bit AES key for PHI field encryption (also accepts ENCRYPTION_KEY)",
     )
     BLIND_INDEX_PEPPER: str = Field(
         default="abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
-        description="Keyed HMAC pepper for exact match blind indexes",
+        description="Keyed HMAC pepper for exact match blind indexes (also accepts BLIND_INDEX_KEY)",
     )
+
+    @field_validator("ENCRYPTION_KEY_SECRET", mode="before")
+    @classmethod
+    def fallback_encryption_key(cls, v: Any) -> Any:
+        if v and v != DEFAULT_ENCRYPTION_KEY:
+            return v
+        return os.getenv("ENCRYPTION_KEY") or v
+
+    @field_validator("BLIND_INDEX_PEPPER", mode="before")
+    @classmethod
+    def fallback_blind_index_key(cls, v: Any) -> Any:
+        if v and v != DEFAULT_BLIND_INDEX_PEPPER:
+            return v
+        return os.getenv("BLIND_INDEX_KEY") or v
 
     # Operational Timezone & Rules
     REPORTING_TIMEZONE: str = "America/New_York"
