@@ -49,6 +49,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 60 minutes inactivity lock
+const PUBLIC_PATHS = new Set(["/login", "/setup", "/reset-password"]);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -111,10 +112,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Redirect to /login whenever auth check finishes and no active user/lock is detected
   useEffect(() => {
-    if (isLoading || user || isLocked) return;
+    if (isLoading || isLocked) return;
     if (isInstalled === false) return;
-    if (pathname !== "/login" && pathname !== "/setup") {
-      router.replace("/login");
+    if (!user) {
+      if (!PUBLIC_PATHS.has(pathname)) {
+        router.replace("/login");
+      }
+      return;
+    }
+    if (user.must_change_password && pathname !== "/change-password" && !PUBLIC_PATHS.has(pathname)) {
+      router.replace("/change-password");
     }
   }, [isLoading, user, isLocked, isInstalled, pathname, router]);
 
@@ -125,7 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setIsLocked(false);
       const currentPath = pathnameRef.current;
-      if (currentPath !== "/login" && currentPath !== "/setup") {
+      if (currentPath !== "/login" && currentPath !== "/setup" && currentPath !== "/reset-password") {
         router.push("/login");
       }
     };

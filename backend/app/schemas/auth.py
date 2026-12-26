@@ -51,3 +51,41 @@ class MFAVerifyEnrollmentRequest(BaseModel):
 class MFARecoveryRequest(BaseModel):
     email: EmailStr
     recovery_code: str
+
+
+class BackupCodesStatusResponse(BaseModel):
+    remaining_count: int
+    total_count: int
+    last_generated_at: Optional[datetime] = None
+
+
+class BackupCodesGenerateResponse(BaseModel):
+    codes: List[str]
+    remaining_count: int
+
+
+class ResetPasswordWithBackupCodeRequest(BaseModel):
+    email: EmailStr
+    backup_code: str = Field(..., min_length=4, max_length=32)
+    new_password: str = Field(..., min_length=1)
+
+
+class ResetPasswordWithTokenRequest(BaseModel):
+    token: str = Field(..., min_length=16)
+    new_password: str = Field(..., min_length=1)
+
+
+class AdminResetPasswordRequest(BaseModel):
+    mode: str = Field(..., pattern="^(temporary|link)$")
+    temporary_password: Optional[str] = None
+    require_change_on_login: bool = True
+    invalidate_backup_codes: bool = False
+
+
+class AdminResetPasswordResponse(BaseModel):
+    status: str = "success"
+    mode: str
+    message: str
+    reset_token: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    must_change_password: bool = False

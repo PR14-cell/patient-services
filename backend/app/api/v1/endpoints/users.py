@@ -1,17 +1,19 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import secrets
 from typing import List
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_client_ip
-from app.core.security import hash_password, validate_password_strength
+from app.core.security import hash_password, hash_session_token, validate_password_strength
 from app.db.session import get_db
 from app.models.rbac import Role
-from app.models.user import User, UserSession
-from app.permissions.rbac import get_user_permissions, require_permission
+from app.models.user import BackupCode, PasswordResetToken, User, UserSession
+from app.permissions.rbac import get_user_permissions, require_permission, require_role
+from app.schemas.auth import AdminResetPasswordRequest, AdminResetPasswordResponse
 from app.schemas.user import RoleSummary, UserCreate, UserRead, UserUpdate
 from app.services.audit_service import record_audit_event
 
@@ -184,3 +186,101 @@ async def update_user(
         )
     ).scalar_one()
     return _to_user_read(reloaded)
+
+
+@router.post(
+    "/{id}/reset-password",
+    response_model=AdminResetPasswordResponse,
+    summary="Admin Reset User Password",
+)
+async def admin_reset_user_password(
+    id: uuid.UUID,
+    reset_in: AdminResetPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role("admin")),
+):
+    target_user = (await db.execute(select(User).where(User.id == id))).scalar_one_or_none()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    now = datetime.now(timezone.utc)
+    ip = get_client_ip(request)
+    req_id = getattr(request.state, "request_id", None)
+
+    raw_token = None
+    expires_at = None
+
+    if reset_in.mode == "temporary":
+        if not reset_in.temporary_password:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Temporary password is required.",
+            )
+        valid, err_msg = validate_password_strength(reset_in.temporary_password)
+        if not valid:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err_msg)
+        target_user.password_hash = hash_password(reset_in.temporary_password)
+        target_user.must_change_password = reset_in.require_change_on_login
+        message = "Temporary password set and active sessions revoked."
+    else:
+        raw_token = secrets.token_urlsafe(32)
+        expires_at = now + timedelta(hours=1)
+        # Invalidate any prior unused reset tokens for this user
+        await db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == target_user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
+        db.add(
+            PasswordResetToken(
+                user_id=target_user.id,
+                token_hash=hash_session_token(raw_token),
+                created_by_id=current_user.id,
+                expires_at=expires_at,
+                created_at=now,
+            )
+        )
+        if reset_in.require_change_on_login:
+            target_user.must_change_password = True
+        message = "One-time reset link generated (valid for 1 hour)."
+
+    if reset_in.invalidate_backup_codes:
+        await db.execute(delete(BackupCode).where(BackupCode.user_id == target_user.id))
+
+    # Invalidate all active sessions for the target user
+    await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == target_user.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now, revocation_reason="Password reset by administrator")
+    )
+
+    await record_audit_event(
+        db=db,
+        action="ADMIN_PASSWORD_RESET",
+        entity_type="User",
+        entity_id=str(target_user.id),
+        user_id=current_user.id,
+        target_user_id=target_user.id,
+        ip_address=ip,
+        request_id=req_id,
+        new_values={
+            "mode": reset_in.mode,
+            "require_change_on_login": reset_in.require_change_on_login,
+            "invalidate_backup_codes": reset_in.invalidate_backup_codes,
+            "self_reset": target_user.id == current_user.id,
+        },
+    )
+    await db.commit()
+
+    return AdminResetPasswordResponse(
+        status="success",
+        mode=reset_in.mode,
+        message=message,
+        reset_token=raw_token,
+        expires_at=expires_at,
+        must_change_password=target_user.must_change_password,
+    )

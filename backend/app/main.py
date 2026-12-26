@@ -72,6 +72,8 @@ async def csrf_middleware(request: Request, call_next):
     # Exempt public entrypoints
     exempt_paths = {
         "/api/v1/auth/login",
+        "/api/v1/auth/reset-password/backup-code",
+        "/api/v1/auth/reset-password/token",
         "/api/v1/installation/setup",
         "/api/v1/health",
         "/api/v1/health/live",

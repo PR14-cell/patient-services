@@ -3,7 +3,15 @@ from app.models.organization import Organization
 from app.models.practice import Practice
 from app.models.team import Team
 from app.models.rbac import Permission, Role, RolePermission, UserRole
-from app.models.user import LoginAttempt, MFARecoveryCode, User, UserMFA, UserSession
+from app.models.user import (
+    BackupCode,
+    LoginAttempt,
+    MFARecoveryCode,
+    PasswordResetToken,
+    User,
+    UserMFA,
+    UserSession,
+)
 from app.models.audit import AuditLog
 from app.models.otp import LoginOTPChallenge
 from app.models.patient import Patient
@@ -21,8 +29,10 @@ __all__ = [
     "Role",
     "RolePermission",
     "UserRole",
+    "BackupCode",
     "LoginAttempt",
     "MFARecoveryCode",
+    "PasswordResetToken",
     "User",
     "UserMFA",
     "UserSession",

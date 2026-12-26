@@ -1,15 +1,17 @@
 from datetime import datetime, timedelta, timezone
+import hmac
 import logging
 import secrets
 import uuid
 from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
     clear_auth_cookies,
+    ensure_utc,
     get_client_ip,
     get_current_active_user,
     get_session_token,
@@ -20,6 +22,7 @@ from app.core.config import settings
 from app.core.security import (
     decrypt_totp_secret,
     encrypt_totp_secret,
+    generate_backup_codes,
     generate_numeric_otp,
     generate_recovery_codes,
     generate_session_token,
@@ -29,20 +32,32 @@ from app.core.security import (
     hash_recovery_code,
     hash_session_token,
     validate_password_strength,
+    verify_backup_code,
     verify_password,
     verify_totp_code,
 )
 from app.db.session import get_db
 from app.models.rbac import Role
-from app.models.user import MFARecoveryCode, User, UserMFA, UserSession
+from app.models.user import (
+    BackupCode,
+    MFARecoveryCode,
+    PasswordResetToken,
+    User,
+    UserMFA,
+    UserSession,
+)
 from app.permissions.rbac import get_user_permissions
 from app.schemas.auth import (
+    BackupCodesGenerateResponse,
+    BackupCodesStatusResponse,
     ChangePasswordRequest,
     LoginRequest,
     LoginResponse,
     MFAEnrollResponse,
     MFARecoveryRequest,
     MFAVerifyEnrollmentRequest,
+    ResetPasswordWithBackupCodeRequest,
+    ResetPasswordWithTokenRequest,
     UnlockRequest,
     UnlockResponse,
 )
@@ -255,3 +270,214 @@ async def change_password(
     current_user.must_change_password = False
     await db.commit()
     return {"status": "success", "message": "Password updated successfully."}
+
+
+@router.get(
+    "/backup-codes/status",
+    response_model=BackupCodesStatusResponse,
+    summary="Get Backup Recovery Code Status",
+)
+async def get_backup_codes_status(
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(BackupCode).where(BackupCode.user_id == current_user.id)
+    codes = (await db.execute(stmt)).scalars().all()
+    remaining = sum(1 for c in codes if c.used_at is None)
+    last_gen = max((c.created_at for c in codes), default=None)
+    return BackupCodesStatusResponse(
+        remaining_count=remaining,
+        total_count=len(codes),
+        last_generated_at=last_gen,
+    )
+
+
+@router.post(
+    "/backup-codes/generate",
+    response_model=BackupCodesGenerateResponse,
+    summary="Generate or Regenerate Backup Recovery Codes",
+)
+async def generate_user_backup_codes(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    # Invalidate all previous codes for this user
+    await db.execute(delete(BackupCode).where(BackupCode.user_id == current_user.id))
+
+    plain_codes, hashed_codes = generate_backup_codes(count=8)
+    now = datetime.now(timezone.utc)
+    for code_hash in hashed_codes:
+        db.add(BackupCode(user_id=current_user.id, code_hash=code_hash, created_at=now))
+
+    await record_audit_event(
+        db=db,
+        action="BACKUP_CODES_REGENERATED",
+        entity_type="User",
+        entity_id=str(current_user.id),
+        user_id=current_user.id,
+        target_user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"count": len(plain_codes)},
+    )
+    await db.commit()
+    return BackupCodesGenerateResponse(codes=plain_codes, remaining_count=len(plain_codes))
+
+
+@router.post("/reset-password/backup-code", summary="Reset Password Using Backup Recovery Code")
+async def reset_password_with_backup_code(
+    reset_in: ResetPasswordWithBackupCodeRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = get_client_ip(request)
+    req_id = getattr(request.state, "request_id", None)
+    clean_email = reset_in.email.lower().strip()
+
+    is_allowed, retry_after = await check_login_rate_limit(db, clean_email, ip)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many attempts. Please try again in {retry_after} seconds.",
+        )
+
+    valid, err_msg = validate_password_strength(reset_in.new_password)
+    if not valid:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err_msg)
+
+    user = (
+        await db.execute(select(User).where(User.email == clean_email))
+    ).scalar_one_or_none()
+
+    if not user or not user.is_active or user.deactivated_at is not None:
+        verify_password(reset_in.backup_code, DUMMY_ARGON2_HASH)
+        await record_login_attempt(db, clean_email, ip, is_successful=False, failure_reason="Invalid backup code reset")
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid email or backup recovery code.",
+        )
+
+    unused_codes = (
+        await db.execute(
+            select(BackupCode).where(
+                BackupCode.user_id == user.id,
+                BackupCode.used_at.is_(None),
+            )
+        )
+    ).scalars().all()
+
+    matched_code: Optional[BackupCode] = None
+    for candidate in unused_codes:
+        if verify_backup_code(reset_in.backup_code, candidate.code_hash) and matched_code is None:
+            matched_code = candidate
+
+    if not matched_code:
+        if not unused_codes:
+            verify_password(reset_in.backup_code, DUMMY_ARGON2_HASH)
+        await record_login_attempt(db, clean_email, ip, is_successful=False, failure_reason="Invalid backup code")
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid email or backup recovery code.",
+        )
+
+    now = datetime.now(timezone.utc)
+    matched_code.used_at = now
+    user.password_hash = hash_password(reset_in.new_password)
+    user.must_change_password = False
+
+    # Revoke all active sessions for this user
+    await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now, revocation_reason="Password reset via backup recovery code")
+    )
+    await record_login_attempt(db, clean_email, ip, is_successful=True)
+    await record_audit_event(
+        db=db,
+        action="PASSWORD_RESET_VIA_BACKUP_CODE",
+        entity_type="User",
+        entity_id=str(user.id),
+        user_id=user.id,
+        target_user_id=user.id,
+        ip_address=ip,
+        request_id=req_id,
+    )
+    await db.commit()
+    return {"status": "success", "message": "Password reset successfully. Please sign in with your new password."}
+
+
+@router.post("/reset-password/token", summary="Reset Password Using One-Time Reset Token")
+async def reset_password_with_token(
+    reset_in: ResetPasswordWithTokenRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = get_client_ip(request)
+    req_id = getattr(request.state, "request_id", None)
+
+    valid, err_msg = validate_password_strength(reset_in.new_password)
+    if not valid:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err_msg)
+
+    provided_hash = hash_session_token(reset_in.token.strip())
+    token_row = (
+        await db.execute(
+            select(PasswordResetToken).where(
+                PasswordResetToken.token_hash == provided_hash,
+                PasswordResetToken.used_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+
+    now = datetime.now(timezone.utc)
+    if (
+        not token_row
+        or not hmac.compare_digest(token_row.token_hash, provided_hash)
+        or (ensure_utc(token_row.expires_at) or now) <= now
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset link is invalid or has expired.",
+        )
+
+    user = (await db.execute(select(User).where(User.id == token_row.user_id))).scalar_one_or_none()
+    if not user or not user.is_active or user.deactivated_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User account is unavailable.",
+        )
+
+    token_row.used_at = now
+    user.password_hash = hash_password(reset_in.new_password)
+    user.must_change_password = False
+
+    # Invalidate any other pending reset tokens and all active sessions
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.id != token_row.id,
+        )
+        .values(used_at=now)
+    )
+    await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now, revocation_reason="Password reset via one-time reset link")
+    )
+    await record_audit_event(
+        db=db,
+        action="PASSWORD_RESET_VIA_TOKEN",
+        entity_type="User",
+        entity_id=str(user.id),
+        user_id=user.id,
+        target_user_id=user.id,
+        ip_address=ip,
+        request_id=req_id,
+    )
+    await db.commit()
+    return {"status": "success", "message": "Password reset successfully. Please sign in with your new password."}

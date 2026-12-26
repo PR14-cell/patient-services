@@ -7,6 +7,7 @@ import { apiClient } from "@/lib/api";
 import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
+import { ResetPasswordModal } from "@/components/admin/ResetPasswordModal";
 import {
   Settings,
   Building2,
@@ -23,6 +24,7 @@ import {
   Pencil,
   ShieldAlert,
   RefreshCw,
+  KeyRound,
 } from "lucide-react";
 
 interface AuditLogItem {
@@ -75,9 +77,10 @@ interface TargetItem {
 }
 
 export default function AdminPage() {
-  const { hasPermission } = useAuth();
+  const { user: currentUser, hasPermission, hasRole } = useAuth();
   const { organizationName, organizationSubtitle, logoUrl, currentWorkDate, updateOrganization } = useOrganization();
 
+  const isAdmin = hasRole("admin");
   const canManageBrandingAndUsers = hasPermission("users:manage");
   const canManagePractices = hasPermission("practices:manage");
   const canManageTeams = hasPermission("teams:manage");
@@ -93,6 +96,7 @@ export default function AdminPage() {
   const [auditActionFilter, setAuditActionFilter] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [resetTargetUser, setResetTargetUser] = useState<UserItem | null>(null);
 
   // Organization branding form states
   const [orgFormName, setOrgFormName] = useState(organizationName || "");
@@ -772,7 +776,15 @@ export default function AdminPage() {
                         </span>
                       </td>
                       {canManageBrandingAndUsers && (
-                        <td className="py-2.5 px-3 text-right space-x-2">
+                        <td className="py-2.5 px-3 text-right space-x-2 whitespace-nowrap">
+                          {isAdmin && (
+                            <button
+                              onClick={() => setResetTargetUser(u)}
+                              className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium"
+                            >
+                              <KeyRound className="w-3 h-3" /> Reset Password
+                            </button>
+                          )}
                           <button
                             onClick={() => {
                               setEditingId(u.id);
@@ -1061,6 +1073,11 @@ export default function AdminPage() {
             </form>
           </div>
         )}
+        <ResetPasswordModal
+          targetUser={resetTargetUser}
+          currentUserId={currentUser?.id}
+          onClose={() => setResetTargetUser(null)}
+        />
       </AppShell>
     </ProtectedRoute>
   );

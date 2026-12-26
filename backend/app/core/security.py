@@ -158,6 +158,32 @@ def hash_recovery_code(code: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def normalize_backup_code(code: str) -> str:
+    """Normalizes XXXX-XXXX backup recovery code input for hashing/verification."""
+    return code.replace("-", "").replace(" ", "").strip().upper()
+
+
+def generate_backup_codes(count: int = 8) -> Tuple[List[str], List[str]]:
+    """Generates single-use XXXX-XXXX backup recovery codes hashed with Argon2id."""
+    plain_codes: List[str] = []
+    hashed_codes: List[str] = []
+    for _ in range(count):
+        part1 = secrets.token_hex(2).upper()
+        part2 = secrets.token_hex(2).upper()
+        code = f"{part1}-{part2}"
+        plain_codes.append(code)
+        hashed_codes.append(hash_password(normalize_backup_code(code)))
+    return plain_codes, hashed_codes
+
+
+def verify_backup_code(plain_code: str, code_hash: str) -> bool:
+    """Verifies a backup recovery code against an Argon2id hash."""
+    normalized = normalize_backup_code(plain_code)
+    if not normalized:
+        return False
+    return verify_password(normalized, code_hash)
+
+
 # ------------------------------------------------------------------------------
 # Numeric OTP Utilities
 # ------------------------------------------------------------------------------
