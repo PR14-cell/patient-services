@@ -38,6 +38,8 @@ interface AuditLogItem {
   entity_type: string;
   entity_id?: string;
   user_id?: string;
+  user_name?: string | null;
+  user_email?: string | null;
   ip_address?: string;
   created_at: string;
   new_values?: Record<string, unknown>;
@@ -251,7 +253,10 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (activeTab === "audit" && canReadAudit) {
-      loadAuditLogs();
+      const timer = setTimeout(() => {
+        loadAuditLogs();
+      }, 200);
+      return () => clearTimeout(timer);
     } else if (activeTab === "templates") {
       loadNoteTemplates();
     } else if (activeTab === "backup" && isAdmin) {
@@ -643,10 +648,10 @@ export default function AdminPage() {
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex items-center gap-1 border-b border-slate-200 text-xs overflow-x-auto">
+          <div className="flex items-center gap-0.5 border-b border-slate-200 text-xs overflow-x-auto">
             <button
               onClick={() => setActiveTab("organization")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "organization"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
@@ -657,7 +662,7 @@ export default function AdminPage() {
             </button>
             <button
               onClick={() => setActiveTab("practices")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "practices"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
@@ -668,7 +673,7 @@ export default function AdminPage() {
             </button>
             <button
               onClick={() => setActiveTab("teams")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "teams"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
@@ -679,7 +684,7 @@ export default function AdminPage() {
             </button>
             <button
               onClick={() => setActiveTab("users")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "users"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
@@ -690,7 +695,7 @@ export default function AdminPage() {
             </button>
             <button
               onClick={() => setActiveTab("targets")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "targets"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
@@ -701,7 +706,7 @@ export default function AdminPage() {
             </button>
             <button
               onClick={() => setActiveTab("templates")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "templates"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
@@ -713,7 +718,7 @@ export default function AdminPage() {
             {canReadAudit && (
               <button
                 onClick={() => setActiveTab("audit")}
-                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                   activeTab === "audit"
                     ? "border-blue-600 text-blue-600 font-semibold"
                     : "border-transparent text-slate-500 hover:text-slate-900"
@@ -726,7 +731,7 @@ export default function AdminPage() {
             {isAdmin && (
               <button
                 onClick={() => setActiveTab("backup")}
-                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                   activeTab === "backup"
                     ? "border-blue-600 text-blue-600 font-semibold"
                     : "border-transparent text-slate-500 hover:text-slate-900"
@@ -1263,7 +1268,7 @@ export default function AdminPage() {
                     <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
                       <th className="py-2.5 px-3">Timestamp</th>
                       <th className="py-2.5 px-3">Action</th>
-                      <th className="py-2.5 px-3">Entity</th>
+                      <th className="py-2.5 px-3">Changed By</th>
                       <th className="py-2.5 px-3">IP</th>
                       <th className="py-2.5 px-3">Details</th>
                     </tr>
@@ -1281,8 +1286,13 @@ export default function AdminPage() {
                           <td className="py-2 px-3 font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
                             {formatDisplayDateTime(log.created_at)}
                           </td>
-                          <td className="py-2 px-3 font-mono text-[11px] font-semibold text-slate-800">{log.action}</td>
-                          <td className="py-2 px-3 text-slate-600">{log.entity_type}</td>
+                          <td className="py-2 px-3 font-mono text-[11px] font-semibold text-slate-800 whitespace-nowrap">{log.action}</td>
+                          <td
+                            className="py-2 px-3 text-slate-700 whitespace-nowrap"
+                            title={log.user_email ? `${log.user_email} • ${log.entity_type}` : log.entity_type}
+                          >
+                            <span className="font-medium">{log.user_name || "System"}</span>
+                          </td>
                           <td className="py-2 px-3 font-mono text-[11px] text-slate-500">{log.ip_address || "—"}</td>
                           <td className="py-2 px-3 text-[11px] text-slate-600 font-mono truncate max-w-xs">
                             {log.new_values ? JSON.stringify(log.new_values) : "—"}

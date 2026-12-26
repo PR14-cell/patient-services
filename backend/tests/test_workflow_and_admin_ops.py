@@ -181,11 +181,18 @@ async def test_csv_exports_and_audit_rbac(
     r_audit_deny = await client.get("/api/v1/audit/logs/export/csv")
     assert r_audit_deny.status_code == 403
 
-    # Admin can export audit logs CSV
+    # Admin can export audit logs CSV and filter case-insensitively with resolved user_name
     await _login(client, test_admin.email, "AdminPass123!")
-    r_audit_ok = await client.get("/api/v1/audit/logs/export/csv")
+    filtered = await client.get("/api/v1/audit/logs?action=login")
+    assert filtered.status_code == 200
+    rows = filtered.json()
+    assert len(rows) >= 1
+    assert all("LOGIN" in r["action"].upper() for r in rows)
+    assert any(r["user_name"] == test_admin.full_name for r in rows)
+
+    r_audit_ok = await client.get("/api/v1/audit/logs/export/csv?action=login")
     assert r_audit_ok.status_code == 200
-    assert "Timestamp,Action,Entity Type" in r_audit_ok.text
+    assert "Timestamp,Action,Changed By,Entity Type" in r_audit_ok.text
 
 
 @pytest.mark.asyncio
