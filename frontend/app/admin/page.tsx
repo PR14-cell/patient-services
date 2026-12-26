@@ -214,7 +214,7 @@ export default function AdminPage() {
     if (!canReadAudit) return;
     try {
       const params = new URLSearchParams({ limit: "100" });
-      if (auditActionFilter.trim()) params.append("action", auditActionFilter.trim());
+      if (auditActionFilter.trim()) params.append("q", auditActionFilter.trim());
       const logs = await apiClient.get<AuditLogItem[]>(`/audit/logs?${params.toString()}`);
       setAuditLogs(logs || []);
     } catch (err: any) {
@@ -503,7 +503,7 @@ export default function AdminPage() {
     setIsExportingAuditCsv(true);
     try {
       const params = new URLSearchParams();
-      if (auditActionFilter.trim()) params.append("action", auditActionFilter.trim());
+      if (auditActionFilter.trim()) params.append("q", auditActionFilter.trim());
       const res = await fetch(resolveApiUrl(`/audit/logs/export/csv?${params.toString()}`), {
         method: "GET",
         credentials: "include",
@@ -1237,10 +1237,10 @@ export default function AdminPage() {
               <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                 <input
                   type="text"
-                  placeholder="Filter by action (e.g. USER_LOGIN_SUCCESS)"
+                  placeholder="Search by action or user..."
                   value={auditActionFilter}
                   onChange={(e) => setAuditActionFilter(e.target.value)}
-                  className="flex-1 max-w-xs px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white font-mono"
+                  className="flex-1 max-w-xs px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white"
                 />
                 <div className="flex items-center gap-2">
                   <button

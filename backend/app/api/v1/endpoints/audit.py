@@ -4,7 +4,7 @@ import json
 from typing import Dict, List, Optional, Tuple
 import uuid
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import sanitize_for_spreadsheet
@@ -31,13 +31,28 @@ async def _resolve_user_names(
 
 @router.get("/logs", response_model=List[AuditLogRead], summary="Query Audit Logs")
 async def get_audit_logs(
+    q: Optional[str] = Query(None, description="Search by action, user name, or email"),
     action: Optional[str] = Query(None),
     entity_type: Optional[str] = Query(None),
     limit: int = Query(50, le=200),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("audit:read")),
 ):
-    stmt = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit)
+    stmt = (
+        select(AuditLog)
+        .outerjoin(User, AuditLog.user_id == User.id)
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+    )
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                AuditLog.action.ilike(term),
+                User.full_name.ilike(term),
+                User.email.ilike(term),
+            )
+        )
     if action and action.strip():
         stmt = stmt.where(AuditLog.action.ilike(f"%{action.strip()}%"))
     if entity_type and entity_type.strip():
@@ -72,13 +87,28 @@ async def get_audit_logs(
 
 @router.get("/logs/export/csv", summary="Export Audit Logs (.csv)")
 async def export_audit_logs_csv(
+    q: Optional[str] = Query(None, description="Search by action, user name, or email"),
     action: Optional[str] = Query(None),
     entity_type: Optional[str] = Query(None),
     limit: int = Query(500, le=5000),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("audit:read")),
 ):
-    stmt = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit)
+    stmt = (
+        select(AuditLog)
+        .outerjoin(User, AuditLog.user_id == User.id)
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+    )
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                AuditLog.action.ilike(term),
+                User.full_name.ilike(term),
+                User.email.ilike(term),
+            )
+        )
     if action and action.strip():
         stmt = stmt.where(AuditLog.action.ilike(f"%{action.strip()}%"))
     if entity_type and entity_type.strip():

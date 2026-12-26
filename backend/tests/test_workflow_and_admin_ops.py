@@ -190,7 +190,13 @@ async def test_csv_exports_and_audit_rbac(
     assert all("LOGIN" in r["action"].upper() for r in rows)
     assert any(r["user_name"] == test_admin.full_name for r in rows)
 
-    r_audit_ok = await client.get("/api/v1/audit/logs/export/csv?action=login")
+    # Search by user name works via ?q=
+    by_user = await client.get(f"/api/v1/audit/logs?q={test_admin.full_name}")
+    assert by_user.status_code == 200
+    assert len(by_user.json()) >= 1
+    assert all(r["user_name"] == test_admin.full_name for r in by_user.json())
+
+    r_audit_ok = await client.get("/api/v1/audit/logs/export/csv?q=login")
     assert r_audit_ok.status_code == 200
     assert "Timestamp,Action,Changed By,Entity Type" in r_audit_ok.text
 
