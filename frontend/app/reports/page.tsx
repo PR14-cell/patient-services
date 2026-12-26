@@ -18,6 +18,7 @@ interface Practice {
   id: string;
   name: string;
   practice_code: string;
+  is_active?: boolean;
 }
 
 interface Team {
@@ -35,8 +36,7 @@ export default function ReportsPage() {
   const [selectedTeamId, setSelectedTeamId] = useState("");
   const [practices, setPractices] = useState<Practice[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
-  const [isExportingInteractions, setIsExportingInteractions] = useState(false);
-  const [isExportingProduction, setIsExportingProduction] = useState(false);
+  const [exportingKey, setExportingKey] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,16 +47,17 @@ export default function ReportsPage() {
   }, [currentWorkDate]);
 
   useEffect(() => {
-    apiClient.get<Practice[]>("/practices").then(setPractices).catch(() => {});
+    // Include inactive practices so historical records remain filterable
+    apiClient.get<Practice[]>("/practices?include_inactive=true").then(setPractices).catch(() => {});
     if (canExportAll) {
-      apiClient.get<Team[]>("/teams").then(setTeams).catch(() => {});
+      apiClient.get<Team[]>("/teams?include_inactive=true").then(setTeams).catch(() => {});
     }
   }, [canExportAll]);
 
-  const handleDownload = async (type: "interactions" | "production") => {
+  const handleDownload = async (type: "interactions" | "production", format: "xlsx" | "csv" = "xlsx") => {
+    const key = `${type}_${format}`;
     setExportError(null);
-    if (type === "interactions") setIsExportingInteractions(true);
-    else setIsExportingProduction(true);
+    setExportingKey(key);
 
     try {
       const params = new URLSearchParams();
@@ -65,9 +66,10 @@ export default function ReportsPage() {
       if (selectedPracticeId) params.append("practice_id", selectedPracticeId);
       if (selectedTeamId) params.append("team_id", selectedTeamId);
 
-      const endpoint = type === "interactions"
-        ? `/reports/export/interactions?${params.toString()}`
-        : `/reports/export/daily-production?${params.toString()}`;
+      const base = type === "interactions"
+        ? "/reports/export/interactions"
+        : "/reports/export/daily-production";
+      const endpoint = `${base}${format === "csv" ? "/csv" : ""}?${params.toString()}`;
 
       const fullUrl = resolveApiUrl(endpoint);
 
@@ -86,17 +88,16 @@ export default function ReportsPage() {
       const link = document.createElement("a");
       link.href = downloadUrl;
       link.download = type === "interactions"
-        ? `Patient_Interactions_Audit_${startDate}_to_${endDate}.xlsx`
-        : `Daily_Production_Qualifying_${startDate}_to_${endDate}.xlsx`;
+        ? `Patient_Interactions_Audit_${startDate}_to_${endDate}.${format}`
+        : `Daily_Production_Qualifying_${startDate}_to_${endDate}.${format}`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(downloadUrl);
     } catch (err: any) {
-      setExportError(err?.message || "Failed to download Excel report.");
+      setExportError(err?.message || `Failed to download ${format.toUpperCase()} report.`);
     } finally {
-      if (type === "interactions") setIsExportingInteractions(false);
-      else setIsExportingProduction(false);
+      setExportingKey(null);
     }
   };
 
@@ -179,7 +180,7 @@ export default function ReportsPage() {
                   <option value="">All practices</option>
                   {practices.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} ({p.practice_code})
+                      {p.name} ({p.practice_code}){p.is_active === false ? " [Inactive]" : ""}
                     </option>
                   ))}
                 </select>
@@ -224,14 +225,24 @@ export default function ReportsPage() {
                 </p>
               </div>
 
-              <button
-                onClick={() => handleDownload("interactions")}
-                disabled={isExportingInteractions}
-                className="w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{isExportingInteractions ? "Generating..." : "Download Interactions (.xlsx)"}</span>
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  onClick={() => handleDownload("interactions", "xlsx")}
+                  disabled={exportingKey !== null}
+                  className="flex-1 flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingKey === "interactions_xlsx" ? "Generating..." : "Download (.xlsx)"}</span>
+                </button>
+                <button
+                  onClick={() => handleDownload("interactions", "csv")}
+                  disabled={exportingKey !== null}
+                  className="sm:w-32 flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-50 text-slate-800 rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingKey === "interactions_csv" ? "Exporting..." : "Export CSV"}</span>
+                </button>
+              </div>
             </div>
 
             {/* Card 2: Qualifying Daily Production */}
@@ -248,14 +259,24 @@ export default function ReportsPage() {
                 </p>
               </div>
 
-              <button
-                onClick={() => handleDownload("production")}
-                disabled={isExportingProduction}
-                className="w-full flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{isExportingProduction ? "Generating..." : "Download Production (.xlsx)"}</span>
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  onClick={() => handleDownload("production", "xlsx")}
+                  disabled={exportingKey !== null}
+                  className="flex-1 flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingKey === "production_xlsx" ? "Generating..." : "Download (.xlsx)"}</span>
+                </button>
+                <button
+                  onClick={() => handleDownload("production", "csv")}
+                  disabled={exportingKey !== null}
+                  className="sm:w-32 flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-50 text-slate-800 rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingKey === "production_csv" ? "Exporting..." : "Export CSV"}</span>
+                </button>
+              </div>
             </div>
 
           </div>

@@ -1,13 +1,27 @@
 import io
-from datetime import date
+from datetime import date, timezone
 from typing import Any, List, Optional
+from zoneinfo import ZoneInfo
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app.core.config import settings
 from app.core.security import sanitize_for_spreadsheet
 from app.models.interaction import PatientInteraction
 from app.models.production import ProductionLedger
+
+
+def _format_local_time(dt) -> str:
+    if not dt:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        tz = ZoneInfo(settings.REPORTING_TIMEZONE)
+        return dt.astimezone(tz).strftime("%H:%M:%S")
+    except Exception:
+        return dt.strftime("%H:%M:%S")
 
 
 def create_styled_workbook(title: str) -> openpyxl.Workbook:
@@ -84,7 +98,7 @@ def generate_interaction_history_excel(
     for item in interactions:
         patient = item.patient
         emp = item.employee
-        work_time_str = item.interaction_timestamp.strftime("%H:%M:%S") if item.interaction_timestamp else ""
+        work_time_str = _format_local_time(item.interaction_timestamp)
         account_no = patient.account_number_last4 if patient and patient.account_number_last4 else "N/A"
         credit_str = "Yes" if item.is_production_credited else "No"
         raw_phone = patient.phone_number if patient else ""

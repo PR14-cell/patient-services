@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
-import { apiClient } from "@/lib/api";
+import { apiClient, resolveApiUrl } from "@/lib/api";
+import { formatDisplayDate, formatDisplayDateTime } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
@@ -25,6 +26,10 @@ import {
   ShieldAlert,
   RefreshCw,
   KeyRound,
+  FileText,
+  Database,
+  Download,
+  LogOut,
 } from "lucide-react";
 
 interface AuditLogItem {
@@ -62,7 +67,49 @@ interface UserItem {
   employee_code?: string;
   team_id?: string;
   is_active: boolean;
+  last_login_at?: string | null;
   roles: { id: string; name: string }[];
+}
+
+interface NoteTemplateItem {
+  id: string;
+  title: string;
+  content: string;
+  category: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+interface BackupStatus {
+  database_healthy: boolean;
+  database_type: string;
+  latency_ms?: number | null;
+  message?: string;
+  last_backup_at?: string | null;
+  last_backup_size_bytes?: number | null;
+  last_backup_filename?: string | null;
+}
+
+function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return "Never";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Never";
+  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSec < 60) return "Just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `${diffDay}d ago`;
+  return formatDisplayDate(date);
+}
+
+function formatBytes(bytes?: number | null): string {
+  if (bytes === null || bytes === undefined) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 interface TargetItem {
@@ -87,11 +134,16 @@ export default function AdminPage() {
   const canManageTargets = hasPermission("production:targets:manage");
   const canReadAudit = hasPermission("audit:read");
 
-  const [activeTab, setActiveTab] = useState<"organization" | "practices" | "teams" | "users" | "targets" | "audit">("organization");
+  const [activeTab, setActiveTab] = useState<"organization" | "practices" | "teams" | "users" | "targets" | "templates" | "audit" | "backup">("organization");
   const [practices, setPractices] = useState<Practice[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
   const [targets, setTargets] = useState<TargetItem[]>([]);
+  const [noteTemplates, setNoteTemplates] = useState<NoteTemplateItem[]>([]);
+  const [backupStatus, setBackupStatus] = useState<BackupStatus | null>(null);
+  const [isLoadingBackup, setIsLoadingBackup] = useState(false);
+  const [isDownloadingBackup, setIsDownloadingBackup] = useState(false);
+  const [isExportingAuditCsv, setIsExportingAuditCsv] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [auditActionFilter, setAuditActionFilter] = useState("");
   const [isLoading, setIsLoading] = useState(true);
@@ -115,14 +167,15 @@ export default function AdminPage() {
   }, [organizationName, organizationSubtitle, logoUrl]);
 
   // Modals
-  const [modalType, setModalType] = useState<"practice" | "team" | "user" | "target" | null>(null);
+  const [modalType, setModalType] = useState<"practice" | "team" | "user" | "target" | "template" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Form states
   const [practiceForm, setPracticeForm] = useState({ name: "", practice_code: "", phone: "", time_zone: "America/New_York" });
   const [teamForm, setTeamForm] = useState({ name: "", description: "" });
   const [userForm, setUserForm] = useState({ email: "", full_name: "", employee_code: "", team_id: "", role_names: ["employee"], password: "" });
-  const [targetForm, setTargetForm] = useState({ target_type: "User", user_id: "", team_id: "", target_value: 25, effective_from: currentWorkDate });
+  const [targetForm, setTargetForm] = useState({ target_type: "User", user_id: "", team_id: "", target_value: "", effective_from: currentWorkDate });
+  const [templateForm, setTemplateForm] = useState({ title: "", category: "General", content: "", is_active: true });
 
   useEffect(() => {
     if (currentWorkDate) {
@@ -162,11 +215,37 @@ export default function AdminPage() {
     }
   }, [canReadAudit, auditActionFilter]);
 
+  const loadNoteTemplates = useCallback(async () => {
+    try {
+      const list = await apiClient.get<NoteTemplateItem[]>("/note-templates?include_inactive=true");
+      setNoteTemplates(list || []);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load note templates", "error");
+    }
+  }, []);
+
+  const loadBackupStatus = useCallback(async () => {
+    if (!isAdmin) return;
+    setIsLoadingBackup(true);
+    try {
+      const status = await apiClient.get<BackupStatus>("/admin/backup/status");
+      setBackupStatus(status);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to check database status", "error");
+    } finally {
+      setIsLoadingBackup(false);
+    }
+  }, [isAdmin]);
+
   useEffect(() => {
     if (activeTab === "audit" && canReadAudit) {
       loadAuditLogs();
+    } else if (activeTab === "templates") {
+      loadNoteTemplates();
+    } else if (activeTab === "backup" && isAdmin) {
+      loadBackupStatus();
     }
-  }, [activeTab, canReadAudit, loadAuditLogs]);
+  }, [activeTab, canReadAudit, isAdmin, loadAuditLogs, loadNoteTemplates, loadBackupStatus]);
 
   useEffect(() => {
     loadData();
@@ -349,19 +428,133 @@ export default function AdminPage() {
     }
   };
 
+  const handleRevokeSessions = async (u: UserItem) => {
+    if (!window.confirm(`Revoke all active sessions for ${u.full_name}? They will be signed out immediately.`)) return;
+    try {
+      const res = await apiClient.post<{ revoked_count: number; message: string }>(`/users/${u.id}/revoke-sessions`);
+      showToast(res.message || "Sessions revoked", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to revoke sessions", "error");
+    }
+  };
+
+  const handleSaveTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      if (editingId) {
+        await apiClient.patch(`/note-templates/${editingId}`, {
+          title: templateForm.title.trim(),
+          category: templateForm.category.trim() || "General",
+          content: templateForm.content.trim(),
+          is_active: templateForm.is_active,
+        });
+        showToast("Template updated", "success");
+      } else {
+        await apiClient.post("/note-templates", {
+          title: templateForm.title.trim(),
+          category: templateForm.category.trim() || "General",
+          content: templateForm.content.trim(),
+          is_active: templateForm.is_active,
+        });
+        showToast("Template added", "success");
+      }
+      window.dispatchEvent(new CustomEvent("note_templates_updated"));
+      setModalType(null);
+      setEditingId(null);
+      setTemplateForm({ title: "", category: "General", content: "", is_active: true });
+      loadNoteTemplates();
+    } catch (err: any) {
+      setError(err?.message || "Failed to save template");
+    }
+  };
+
+  const handleDeleteTemplate = async (tpl: NoteTemplateItem) => {
+    if (!window.confirm(`Delete template "${tpl.title}"?`)) return;
+    try {
+      await apiClient.delete(`/note-templates/${tpl.id}`);
+      window.dispatchEvent(new CustomEvent("note_templates_updated"));
+      showToast("Template deleted", "success");
+      loadNoteTemplates();
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete template", "error");
+    }
+  };
+
+  const handleExportAuditCsv = async () => {
+    setIsExportingAuditCsv(true);
+    try {
+      const params = new URLSearchParams();
+      if (auditActionFilter.trim()) params.append("action", auditActionFilter.trim());
+      const res = await fetch(resolveApiUrl(`/audit/logs/export/csv?${params.toString()}`), {
+        method: "GET",
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "audit_logs.csv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to export audit logs", "error");
+    } finally {
+      setIsExportingAuditCsv(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    setIsDownloadingBackup(true);
+    try {
+      const res = await fetch(resolveApiUrl("/admin/backup/download"), {
+        method: "GET",
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error(`Backup download failed (HTTP ${res.status})`);
+      const disposition = res.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="([^"]+)"/);
+      const filename = match ? match[1] : `patient_hub_backup_${Date.now()}.bin`;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Backup downloaded", "success");
+      loadBackupStatus();
+    } catch (err: any) {
+      showToast(err?.message || "Failed to download backup", "error");
+    } finally {
+      setIsDownloadingBackup(false);
+    }
+  };
+
   const handleCreateTarget = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const parsedTarget = Number(targetForm.target_value);
+    if (!targetForm.target_value || !Number.isFinite(parsedTarget) || parsedTarget < 1) {
+      setError("Enter a daily credit target of 1 or more.");
+      return;
+    }
     try {
       await apiClient.post("/production/targets", {
         target_type: targetForm.target_type,
         user_id: targetForm.target_type === "User" ? targetForm.user_id : undefined,
         team_id: targetForm.target_type === "Team" ? targetForm.team_id : undefined,
-        target_value: targetForm.target_value,
+        target_value: Math.floor(parsedTarget),
         target_metric: "completed_interactions",
         target_period: "Daily",
         effective_from: targetForm.effective_from,
       });
+      setTargetForm((prev) => ({ ...prev, target_value: "" }));
       setModalType(null);
       loadData();
     } catch (err: any) {
@@ -417,18 +610,27 @@ export default function AdminPage() {
               )}
               {activeTab === "targets" && canManageTargets && (
                 <button
-                  onClick={() => { setModalType("target"); setError(null); }}
+                  onClick={() => { setTargetForm({ target_type: "User", user_id: "", team_id: "", target_value: "", effective_from: currentWorkDate }); setModalType("target"); setError(null); }}
                   className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1.5 transition"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Set Target</span>
                 </button>
               )}
+              {activeTab === "templates" && isAdmin && (
+                <button
+                  onClick={() => { setEditingId(null); setTemplateForm({ title: "", category: "General", content: "", is_active: true }); setModalType("template"); setError(null); }}
+                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-medium shadow-xs flex items-center gap-1.5 transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Template</span>
+                </button>
+              )}
             </div>
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex items-center gap-1 border-b border-slate-200 text-xs">
+          <div className="flex items-center gap-1 border-b border-slate-200 text-xs overflow-x-auto">
             <button
               onClick={() => setActiveTab("organization")}
               className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition ${
@@ -484,10 +686,21 @@ export default function AdminPage() {
               <Target className="w-3.5 h-3.5" />
               <span>Targets ({targets.length})</span>
             </button>
+            <button
+              onClick={() => setActiveTab("templates")}
+              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap ${
+                activeTab === "templates"
+                  ? "border-blue-600 text-blue-600 font-semibold"
+                  : "border-transparent text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Note Templates</span>
+            </button>
             {canReadAudit && (
               <button
                 onClick={() => setActiveTab("audit")}
-                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition ${
+                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap ${
                   activeTab === "audit"
                     ? "border-blue-600 text-blue-600 font-semibold"
                     : "border-transparent text-slate-500 hover:text-slate-900"
@@ -495,6 +708,19 @@ export default function AdminPage() {
               >
                 <ShieldAlert className="w-3.5 h-3.5" />
                 <span>Audit Logs</span>
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                onClick={() => setActiveTab("backup")}
+                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap ${
+                  activeTab === "backup"
+                    ? "border-blue-600 text-blue-600 font-semibold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                <Database className="w-3.5 h-3.5" />
+                <span>Database Backup</span>
               </button>
             )}
           </div>
@@ -751,6 +977,7 @@ export default function AdminPage() {
                     <th className="py-2.5 px-3">Email Address</th>
                     <th className="py-2.5 px-3">Code</th>
                     <th className="py-2.5 px-3">Assigned Roles</th>
+                    <th className="py-2.5 px-3">Last Login</th>
                     <th className="py-2.5 px-3">Status</th>
                     {canManageBrandingAndUsers && <th className="py-2.5 px-3 text-right">Actions</th>}
                   </tr>
@@ -768,6 +995,12 @@ export default function AdminPage() {
                           </span>
                         ))}
                       </td>
+                      <td
+                        className="py-2.5 px-3 text-slate-500 font-mono text-[11px] tabular-nums whitespace-nowrap"
+                        title={u.last_login_at ? formatDisplayDateTime(u.last_login_at) : "Never logged in"}
+                      >
+                        {formatRelativeTime(u.last_login_at)}
+                      </td>
                       <td className="py-2.5 px-3">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${
                           u.is_active ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
@@ -778,12 +1011,20 @@ export default function AdminPage() {
                       {canManageBrandingAndUsers && (
                         <td className="py-2.5 px-3 text-right space-x-2 whitespace-nowrap">
                           {isAdmin && (
-                            <button
-                              onClick={() => setResetTargetUser(u)}
-                              className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium"
-                            >
-                              <KeyRound className="w-3 h-3" /> Reset Password
-                            </button>
+                            <>
+                              <button
+                                onClick={() => handleRevokeSessions(u)}
+                                className="inline-flex items-center gap-1 text-[11px] text-amber-700 hover:underline font-medium"
+                              >
+                                <LogOut className="w-3 h-3" /> Revoke Sessions
+                              </button>
+                              <button
+                                onClick={() => setResetTargetUser(u)}
+                                className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium"
+                              >
+                                <KeyRound className="w-3 h-3" /> Reset Password
+                              </button>
+                            </>
                           )}
                           <button
                             onClick={() => {
@@ -834,7 +1075,7 @@ export default function AdminPage() {
                   {targets.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="py-8 text-center text-slate-400">
-                        No custom targets set. Default system target is 25 credits/day.
+                        No custom targets set.
                       </td>
                     </tr>
                   ) : (
@@ -844,6 +1085,73 @@ export default function AdminPage() {
                         <td className="py-2.5 px-3 font-mono font-bold text-emerald-700 tabular-nums">{tg.target_value} credits</td>
                         <td className="py-2.5 px-3 text-slate-500">{tg.target_metric}</td>
                         <td className="py-2.5 px-3 font-mono tabular-nums">{tg.effective_from}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* TAB: NOTE TEMPLATES */}
+          {activeTab === "templates" && (
+            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
+                    <th className="py-2.5 px-3">Title</th>
+                    <th className="py-2.5 px-3">Category</th>
+                    <th className="py-2.5 px-3">Content</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    {isAdmin && <th className="py-2.5 px-3 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {noteTemplates.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                        No note templates configured yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    noteTemplates.map((tpl) => (
+                      <tr key={tpl.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">{tpl.title}</td>
+                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{tpl.category}</td>
+                        <td className="py-2.5 px-3 text-slate-600 max-w-md truncate">{tpl.content}</td>
+                        <td className="py-2.5 px-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                            tpl.is_active ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"
+                          }`}>
+                            {tpl.is_active ? "Active" : "Inactive"}
+                          </span>
+                        </td>
+                        {isAdmin && (
+                          <td className="py-2.5 px-3 text-right space-x-2 whitespace-nowrap">
+                            <button
+                              onClick={() => {
+                                setEditingId(tpl.id);
+                                setTemplateForm({
+                                  title: tpl.title,
+                                  category: tpl.category,
+                                  content: tpl.content,
+                                  is_active: tpl.is_active,
+                                });
+                                setError(null);
+                                setModalType("template");
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
+                            >
+                              <Pencil className="w-3 h-3" /> Edit
+                            </button>
+                            <button
+                              onClick={() => handleDeleteTemplate(tpl)}
+                              className="inline-flex items-center gap-1 text-[11px] text-red-600 hover:underline font-medium"
+                            >
+                              <Trash2 className="w-3 h-3" /> Delete
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -863,14 +1171,25 @@ export default function AdminPage() {
                   onChange={(e) => setAuditActionFilter(e.target.value)}
                   className="flex-1 max-w-xs px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white font-mono"
                 />
-                <button
-                  type="button"
-                  onClick={loadAuditLogs}
-                  className="flex items-center gap-1.5 px-2.5 py-1 border border-slate-200 rounded-md bg-white hover:bg-slate-100 text-xs font-medium text-slate-700"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Refresh</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isExportingAuditCsv}
+                    onClick={handleExportAuditCsv}
+                    className="flex items-center gap-1.5 px-2.5 py-1 border border-slate-300 rounded-md bg-white hover:bg-slate-100 disabled:opacity-50 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isExportingAuditCsv ? "Exporting..." : "Export CSV"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={loadAuditLogs}
+                    className="flex items-center gap-1.5 px-2.5 py-1 border border-slate-200 rounded-md bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Refresh</span>
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -894,7 +1213,7 @@ export default function AdminPage() {
                       auditLogs.map((log) => (
                         <tr key={log.id} className="hover:bg-slate-50/70">
                           <td className="py-2 px-3 font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
-                            {new Date(log.created_at).toLocaleString()}
+                            {formatDisplayDateTime(log.created_at)}
                           </td>
                           <td className="py-2 px-3 font-mono text-[11px] font-semibold text-slate-800">{log.action}</td>
                           <td className="py-2 px-3 text-slate-600">{log.entity_type}</td>
@@ -907,6 +1226,76 @@ export default function AdminPage() {
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: DATABASE BACKUP */}
+          {activeTab === "backup" && isAdmin && (
+            <div className="bg-white rounded-md border border-slate-200 shadow-xs p-5 max-w-2xl space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">Database Backup & Status</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Monitor database connectivity and download an on-demand backup.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadBackupStatus}
+                  disabled={isLoadingBackup}
+                  className="flex items-center gap-1.5 px-2.5 py-1 border border-slate-200 rounded-md bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingBackup ? "animate-spin" : ""}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3 rounded-md border border-slate-200 bg-slate-50 space-y-1">
+                  <div className="text-[11px] font-medium text-slate-500">Database Status</div>
+                  <div className="flex items-center gap-2 font-semibold text-slate-900">
+                    <span className={`w-2 h-2 rounded-full ${backupStatus?.database_healthy ? "bg-emerald-500" : "bg-red-500"}`} />
+                    <span>{backupStatus ? (backupStatus.database_healthy ? "Healthy / Connected" : "Unavailable") : "Checking..."}</span>
+                  </div>
+                  {backupStatus && (
+                    <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                      Engine: {backupStatus.database_type.toUpperCase()}
+                      {backupStatus.latency_ms !== null && backupStatus.latency_ms !== undefined && ` • ${backupStatus.latency_ms.toFixed(1)} ms`}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-md border border-slate-200 bg-slate-50 space-y-1">
+                  <div className="text-[11px] font-medium text-slate-500">Last Saved Backup</div>
+                  {backupStatus?.last_backup_at ? (
+                    <>
+                      <div className="font-semibold text-slate-900 font-mono tabular-nums">
+                        {formatDisplayDateTime(backupStatus.last_backup_at)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono truncate" title={backupStatus.last_backup_filename || ""}>
+                        {backupStatus.last_backup_filename} • {formatBytes(backupStatus.last_backup_size_bytes)}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-slate-500">No saved backup file found</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-3">
+                <span className="text-[11px] text-slate-500">
+                  Downloads a safe snapshot directly from the server and records an audit log entry.
+                </span>
+                <button
+                  type="button"
+                  disabled={isDownloadingBackup}
+                  onClick={handleDownloadBackup}
+                  className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isDownloadingBackup ? "Preparing..." : "Download Backup"}</span>
+                </button>
               </div>
             </div>
           )}
@@ -1063,7 +1452,7 @@ export default function AdminPage() {
                 )}
                 <div>
                   <label className="font-medium block mb-1">Daily Credit Quota *</label>
-                  <input required type="number" min={1} value={targetForm.target_value} onChange={(e) => setTargetForm({ ...targetForm, target_value: Number(e.target.value) })} className="w-full p-1.5 border border-slate-300 rounded-md font-mono tabular-nums" />
+                  <input required type="number" min={1} placeholder="Enter daily target" value={targetForm.target_value} onChange={(e) => setTargetForm({ ...targetForm, target_value: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md font-mono tabular-nums" />
                 </div>
               </div>
               <div className="p-3 bg-slate-50 border-t flex justify-end gap-2">
@@ -1073,6 +1462,41 @@ export default function AdminPage() {
             </form>
           </div>
         )}
+        {/* MODAL: ADD / EDIT NOTE TEMPLATE */}
+        {modalType === "template" && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+            <form onSubmit={handleSaveTemplate} className="w-full max-w-md bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden">
+              <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
+                <h3 className="font-semibold text-xs">{editingId ? "Edit Note Template" : "Add Note Template"}</h3>
+                <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+              </div>
+              <div className="p-4 space-y-3 text-xs">
+                {error && <div className="p-2 bg-red-50 text-red-700 rounded border border-red-200">{error}</div>}
+                <div>
+                  <label className="font-medium block mb-1">Title *</label>
+                  <input required type="text" placeholder="e.g. Left Voicemail" value={templateForm.title} onChange={(e) => setTemplateForm({ ...templateForm, title: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md" />
+                </div>
+                <div>
+                  <label className="font-medium block mb-1">Category</label>
+                  <input type="text" placeholder="e.g. Outreach" value={templateForm.category} onChange={(e) => setTemplateForm({ ...templateForm, category: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md" />
+                </div>
+                <div>
+                  <label className="font-medium block mb-1">Template Text *</label>
+                  <textarea required rows={3} placeholder="Text inserted into the interaction notes..." value={templateForm.content} onChange={(e) => setTemplateForm({ ...templateForm, content: e.target.value })} className="w-full p-1.5 border border-slate-300 rounded-md" />
+                </div>
+                <label className="flex items-center gap-2 text-slate-700">
+                  <input type="checkbox" checked={templateForm.is_active} onChange={(e) => setTemplateForm({ ...templateForm, is_active: e.target.checked })} />
+                  <span>Active (visible in Log Interaction modal)</span>
+                </label>
+              </div>
+              <div className="p-3 bg-slate-50 border-t flex justify-end gap-2">
+                <button type="button" onClick={() => { setModalType(null); setEditingId(null); }} className="px-3 py-1.5 border border-slate-300 rounded-md text-xs">Cancel</button>
+                <button type="submit" className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium">Save Template</button>
+              </div>
+            </form>
+          </div>
+        )}
+
         <ResetPasswordModal
           targetUser={resetTargetUser}
           currentUserId={currentUser?.id}

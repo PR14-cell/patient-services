@@ -4,8 +4,10 @@ import React, { useState, useEffect, useCallback } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
+import { formatDisplayDate } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import { useInteractionModal } from "@/components/interactions/InteractionModalContext";
+import { ImportCsvModal } from "@/components/patients/ImportCsvModal";
 import {
   Users,
   Search,
@@ -15,6 +17,7 @@ import {
   Plus,
   Pencil,
   Calendar,
+  Upload,
 } from "lucide-react";
 
 interface Patient {
@@ -78,6 +81,9 @@ function PatientsContent() {
   const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
   const [editForm, setEditForm] = useState({ full_name: "", phone_number: "", email: "", address: "" });
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // CSV Import modal
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   const loadPatients = useCallback(async (query: string = "", pageOffset: number = 0) => {
     setIsLoading(true);
@@ -190,13 +196,22 @@ function PatientsContent() {
           <p className="text-xs text-slate-500 mt-0.5">Search and manage patients.</p>
         </div>
 
-        <button
-          onClick={() => openInteractionModal({ initialStep: "create_patient" })}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs transition"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Add Patient</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setImportModalOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import CSV</span>
+          </button>
+          <button
+            onClick={() => openInteractionModal({ initialStep: "create_patient" })}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Patient</span>
+          </button>
+        </div>
       </div>
 
       {/* Search bar */}
@@ -206,14 +221,18 @@ function PatientsContent() {
             <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
             <input
               type="text"
+              data-global-search="true"
               placeholder="Search by name, phone, or account #..."
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
                 setOffset(0);
               }}
-              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-normal text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 transition"
+              className="w-full pl-8 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-normal text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 transition"
             />
+            <kbd className="hidden sm:inline-flex items-center justify-center absolute right-2 top-1.5 px-1.5 py-0.5 text-[10px] font-mono text-slate-400 bg-white border border-slate-200 rounded">
+              /
+            </kbd>
           </div>
           <button
             type="submit"
@@ -261,7 +280,7 @@ function PatientsContent() {
                     <td className="py-2.5 px-3 text-slate-600">{pat.practice_name || "—"}</td>
                     <td className="py-2.5 px-3 text-slate-500">{pat.email || "—"}</td>
                     <td className="py-2.5 px-3 text-slate-500 font-mono tabular-nums">
-                      {pat.created_at ? pat.created_at.split("T")[0] : "—"}
+                      {formatDisplayDate(pat.created_at)}
                     </td>
                     <td className="py-2.5 px-3 text-center">
                       <div className="inline-flex items-center gap-1.5">
@@ -507,6 +526,15 @@ function PatientsContent() {
           </form>
         </div>
       )}
+
+      <ImportCsvModal
+        isOpen={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        onSuccess={() => {
+          setOffset(0);
+          loadPatients(searchTerm, 0);
+        }}
+      />
     </div>
   );
 }

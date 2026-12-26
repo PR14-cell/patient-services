@@ -1,0 +1,30 @@
+from datetime import datetime
+import uuid
+from typing import Optional
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class NoteTemplateBase(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    content: str = Field(..., min_length=1, max_length=2000)
+    category: Optional[str] = Field(default="General", max_length=60)
+    is_active: bool = True
+
+
+class NoteTemplateCreate(NoteTemplateBase):
+    pass
+
+
+class NoteTemplateUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    content: Optional[str] = Field(default=None, min_length=1, max_length=2000)
+    category: Optional[str] = Field(default=None, max_length=60)
+    is_active: Optional[bool] = None
+
+
+class NoteTemplateRead(NoteTemplateBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime

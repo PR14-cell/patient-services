@@ -1,20 +1,22 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import List, Optional
 import uuid
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import and_, case, distinct, func, select
+from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_client_ip, get_current_active_user
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
 from app.models.production import ProductionCorrectionLog, ProductionLedger, ProductionTarget
 from app.models.team import Team
 from app.models.user import User
-from app.permissions.rbac import require_permission
+from app.permissions.rbac import get_user_permissions, require_permission
 from app.schemas.production import (
     DailyProductionSummary,
     EmployeeProductionItem,
@@ -87,11 +89,33 @@ async def _calculate_metrics_for_scope(
     non_creditable = max(total_interactions - production_credits, 0)
 
     # 3. Server-side single aggregation query for follow-up queues
+    # Use authoritative organization work date for live due/overdue counts,
+    # and reporting-timezone UTC bounds for completed_at in [range_start, range_end].
+    today = get_current_work_date()
+    try:
+        tz = ZoneInfo(settings.REPORTING_TIMEZONE)
+    except Exception:
+        tz = timezone.utc
+    start_utc = datetime.combine(range_start, time.min, tzinfo=tz).astimezone(timezone.utc)
+    end_utc = datetime.combine(range_end, time.max, tzinfo=tz).astimezone(timezone.utc)
+
     task_agg = select(
-        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date == target_date, FollowUpTask.follow_up_type == "Callback"), 1), else_=0)).label("callbacks_due"),
-        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date == target_date), 1), else_=0)).label("followups_due"),
-        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date < target_date), 1), else_=0)).label("overdue"),
-        func.sum(case((and_(FollowUpTask.status == "Completed", func.date(FollowUpTask.completed_at) == target_date), 1), else_=0)).label("completed_today"),
+        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date == today, FollowUpTask.follow_up_type == "Callback"), 1), else_=0)).label("callbacks_due"),
+        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date == today), 1), else_=0)).label("followups_due"),
+        func.sum(case((and_(FollowUpTask.status == "Pending", FollowUpTask.due_date < today), 1), else_=0)).label("overdue"),
+        func.sum(
+            case(
+                (
+                    and_(
+                        FollowUpTask.status == "Completed",
+                        FollowUpTask.completed_at >= start_utc,
+                        FollowUpTask.completed_at <= end_utc,
+                    ),
+                    1,
+                ),
+                else_=0,
+            )
+        ).label("completed_today"),
     )
     if employee_id:
         task_agg = task_agg.where(FollowUpTask.assigned_user_id == employee_id)
@@ -104,19 +128,25 @@ async def _calculate_metrics_for_scope(
     overdue = task_res.overdue or 0
     completed_today = task_res.completed_today or 0
 
-    # 4. Target lookup (scaled by number of days in selected range)
+    # 4. Target lookup (scaled by number of days in selected range; no implicit fallback)
     target_val = None
     target_pct = None
     if employee_id:
-        target_stmt = select(ProductionTarget).where(
-            ProductionTarget.target_type == "User",
-            ProductionTarget.user_id == employee_id,
-            ProductionTarget.effective_from <= range_end,
-        ).order_by(ProductionTarget.created_at.desc()).limit(1)
+        target_stmt = (
+            select(ProductionTarget)
+            .where(
+                ProductionTarget.target_type == "User",
+                ProductionTarget.user_id == employee_id,
+                ProductionTarget.effective_from <= range_end,
+                or_(ProductionTarget.effective_to.is_(None), ProductionTarget.effective_to >= range_end),
+            )
+            .order_by(ProductionTarget.effective_from.desc(), ProductionTarget.created_at.desc())
+            .limit(1)
+        )
         target_obj = (await db.execute(target_stmt)).scalar_one_or_none()
-        if target_obj:
+        if target_obj and target_obj.target_value > 0:
             target_val = target_obj.target_value * period_days
-            target_pct = round((production_credits / target_val) * 100, 1) if target_val > 0 else 0.0
+            target_pct = round((production_credits / target_val) * 100, 1)
 
     return DailyProductionSummary(
         work_date=range_end,
@@ -153,6 +183,13 @@ async def get_employee_today(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("production:read:own")),
 ):
+    if employee_id and employee_id != current_user.id:
+        perms = get_user_permissions(current_user)
+        if "production:read:team" not in perms and "production:read:all" not in perms:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions to view another employee's production metrics.",
+            )
     target_emp = employee_id or current_user.id
     range_start = start_date or get_current_work_date()
     range_end = end_date or range_start
@@ -215,23 +252,26 @@ async def get_manager_metrics(
             func.count(ProductionLedger.id).label("credits"),
         )
         .where(ProductionLedger.work_date.between(range_start, range_end))
-        .group_by(ProductionLedger.credited_employee_id)
     )
+    if team_id:
+        ledger_emp = ledger_emp.join(User, ProductionLedger.credited_employee_id == User.id).where(User.team_id == team_id)
+    ledger_emp = ledger_emp.group_by(ProductionLedger.credited_employee_id)
     ledger_rows = dict((await db.execute(ledger_emp)).all())
 
-    # 3. Targets lookup in 1 batch query
+    # 3. Targets lookup in 1 batch query (effective_from desc, respecting effective_to)
     targets_stmt = (
         select(ProductionTarget)
         .where(
             ProductionTarget.target_type == "User",
             ProductionTarget.effective_from <= target_date,
+            or_(ProductionTarget.effective_to.is_(None), ProductionTarget.effective_to >= target_date),
         )
-        .order_by(ProductionTarget.created_at.desc())
+        .order_by(ProductionTarget.effective_from.desc(), ProductionTarget.created_at.desc())
     )
     all_targets = (await db.execute(targets_stmt)).scalars().all()
     user_targets = {}
     for t in all_targets:
-        if t.user_id and t.user_id not in user_targets:
+        if t.user_id and t.user_id not in user_targets and t.target_value > 0:
             user_targets[t.user_id] = t.target_value
 
     period_days = max((range_end - range_start).days + 1, 1)
@@ -241,7 +281,7 @@ async def get_manager_metrics(
         credits = ledger_rows.get(r.employee_id, 0)
         base_target = user_targets.get(r.employee_id)
         target_v = (base_target * period_days) if base_target else None
-        target_p = round((credits / target_v) * 100, 1) if target_v and target_v > 0 else 0.0
+        target_p = round((credits / target_v) * 100, 1) if target_v and target_v > 0 else None
         breakdown.append(
             EmployeeProductionItem(
                 employee_id=r.employee_id,

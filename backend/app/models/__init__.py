@@ -19,6 +19,7 @@ from app.models.interaction import PatientInteraction
 from app.models.follow_up import FollowUpTask
 from app.models.appointment import Appointment
 from app.models.production import ProductionCorrectionLog, ProductionLedger, ProductionTarget
+from app.models.note_template import NoteTemplate
 
 __all__ = [
     "Base",
@@ -45,4 +46,5 @@ __all__ = [
     "ProductionCorrectionLog",
     "ProductionLedger",
     "ProductionTarget",
+    "NoteTemplate",
 ]

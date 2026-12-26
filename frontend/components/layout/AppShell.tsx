@@ -3,9 +3,11 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
-import { WorkstationLockModal } from "@/components/auth/WorkstationLockModal";
 import { ChangePasswordModal } from "@/components/auth/ChangePasswordModal";
 import { InteractionModal } from "@/components/interactions/InteractionModal";
+import { ShortcutsModal } from "@/components/ui/ShortcutsModal";
+import { useAuth } from "@/features/auth/AuthContext";
+import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import {
   InteractionModalContext,
   OpenInteractionModalOptions,
@@ -18,9 +20,12 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
+  const { hasRole } = useAuth();
+  const isAdmin = hasRole("admin");
   const [modalOpen, setModalOpen] = useState(false);
   const [modalOpts, setModalOpts] = useState<OpenInteractionModalOptions>({});
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: ToastType } | null>(null);
 
   const openInteractionModal = useCallback((opts: OpenInteractionModalOptions = {}) => {
@@ -32,6 +37,20 @@ export function AppShell({ children }: AppShellProps) {
     setModalOpen(false);
     setModalOpts({});
   }, []);
+
+  const closeAllOverlays = useCallback(() => {
+    setModalOpen(false);
+    setModalOpts({});
+    setPasswordModalOpen(false);
+    setShortcutsOpen(false);
+  }, []);
+
+  useKeyboardShortcuts({
+    isAdmin,
+    onOpenInteractionModal: () => openInteractionModal(),
+    onToggleCheatSheet: () => setShortcutsOpen((prev) => !prev),
+    onEscape: closeAllOverlays,
+  });
 
   useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -75,18 +94,61 @@ export function AppShell({ children }: AppShellProps) {
         <Sidebar
           onOpenInteractionModal={() => openInteractionModal()}
           onOpenAccountModal={() => setPasswordModalOpen(true)}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
         />
 
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
           <Header onOpenInteractionModal={() => openInteractionModal()} />
 
           <main className="flex-1 overflow-y-auto p-6">{children}</main>
+
+          <footer className="shrink-0 bg-white border-t border-slate-200 px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">L</kbd>
+                <span>Log interaction</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">/</kbd>
+                <span>Search</span>
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">G</kbd>
+                <span>+</span>
+                <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">D</kbd>
+                <span>/</span>
+                <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">F</kbd>
+                <span>/</span>
+                <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">P</kbd>
+                <span>/</span>
+                <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">R</kbd>
+                <span>Navigate</span>
+              </span>
+              <span className="hidden md:inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">Esc</kbd>
+                <span>Close</span>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 font-medium cursor-pointer"
+            >
+              <span>All shortcuts</span>
+              <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-slate-100 border border-slate-300 rounded text-slate-700">?</kbd>
+            </button>
+          </footer>
         </div>
 
-        <WorkstationLockModal />
         <ChangePasswordModal
           isOpen={passwordModalOpen}
           onClose={() => setPasswordModalOpen(false)}
+        />
+
+        <ShortcutsModal
+          isOpen={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+          isAdmin={isAdmin}
         />
 
         <InteractionModal

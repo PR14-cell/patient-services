@@ -48,7 +48,7 @@ function FollowUpsContent() {
 
   const [queue, setQueue] = useState<FollowUpQueue | null>(null);
   const [scope, setScope] = useState<"mine" | "team">("mine");
-  const [activeTab, setActiveTab] = useState<"due_today" | "overdue" | "upcoming">("due_today");
+  const [activeTab, setActiveTab] = useState<"all" | "overdue" | "due_today" | "upcoming">("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [isLoading, setIsLoading] = useState(true);
@@ -108,7 +108,16 @@ function FollowUpsContent() {
     }
   };
 
-  const currentList = (queue ? queue[activeTab] : []) || [];
+  const overdueIds = new Set((queue?.overdue || []).map((t) => t.id));
+  const currentList = !queue
+    ? []
+    : activeTab === "all"
+    ? [...(queue.overdue || []), ...(queue.due_today || []), ...(queue.upcoming || [])]
+    : queue[activeTab] || [];
+  const totalCombinedCount =
+    (queue?.overdue?.length ?? 0) +
+    (queue?.due_today?.length ?? 0) +
+    (queue?.upcoming?.length ?? 0);
   const filteredList = currentList.filter((item) => {
     const q = searchTerm.toLowerCase();
     const matchesSearch =
@@ -167,14 +176,14 @@ function FollowUpsContent() {
 
       {/* TAB BAR & FILTERS */}
       <div className="bg-white p-3 rounded-md border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-md text-xs font-medium">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-md text-xs font-medium">
           <button
-            onClick={() => setActiveTab("due_today")}
+            onClick={() => setActiveTab("all")}
             className={`px-3 py-1.5 rounded-sm transition cursor-pointer ${
-              activeTab === "due_today" ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900"
+              activeTab === "all" ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Due today ({queue?.due_today?.length ?? 0})
+            All ({totalCombinedCount})
           </button>
           <button
             onClick={() => setActiveTab("overdue")}
@@ -183,6 +192,14 @@ function FollowUpsContent() {
             }`}
           >
             Overdue ({queue?.overdue?.length ?? 0})
+          </button>
+          <button
+            onClick={() => setActiveTab("due_today")}
+            className={`px-3 py-1.5 rounded-sm transition cursor-pointer ${
+              activeTab === "due_today" ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Due Today ({queue?.due_today?.length ?? 0})
           </button>
           <button
             onClick={() => setActiveTab("upcoming")}
@@ -194,15 +211,16 @@ function FollowUpsContent() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:flex-initial">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
             <input
               type="text"
+              data-global-search="true"
               placeholder="Search name, phone, account..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 transition"
+              className="w-full sm:w-64 pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 transition"
             />
           </div>
 
@@ -227,14 +245,25 @@ function FollowUpsContent() {
               No follow-ups in this list.
             </div>
           ) : (
-            filteredList.map((task) => (
+            filteredList.map((task) => {
+              const isOverdue = overdueIds.has(task.id);
+              return (
               <div
                 key={task.id}
-                className="p-3.5 hover:bg-slate-50/70 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className={`p-3.5 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  isOverdue
+                    ? "bg-red-50/40 border-l-4 border-l-red-500 hover:bg-red-50/70"
+                    : "hover:bg-slate-50/70"
+                }`}
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-semibold text-slate-900">{task.patient_name}</span>
+                    {isOverdue && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 bg-red-600 text-white rounded-sm">
+                        Overdue
+                      </span>
+                    )}
                     {task.patient_account_masked && (
                       <span className="text-[10px] font-mono px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded border border-slate-200">
                         {task.patient_account_masked}
@@ -308,7 +337,8 @@ function FollowUpsContent() {
                   </button>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

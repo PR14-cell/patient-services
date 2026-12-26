@@ -15,23 +15,27 @@ import {
   PhoneCall,
   Building2,
   KeyRound,
+  Keyboard,
 } from "lucide-react";
 
 interface SidebarProps {
   onOpenInteractionModal: () => void;
   onOpenAccountModal?: () => void;
+  onOpenShortcuts?: () => void;
 }
 
-export function Sidebar({ onOpenInteractionModal, onOpenAccountModal }: SidebarProps) {
+export function Sidebar({ onOpenInteractionModal, onOpenAccountModal, onOpenShortcuts }: SidebarProps) {
   const pathname = usePathname();
   const { user, hasRole } = useAuth();
   const { organizationName, organizationSubtitle, logoUrl } = useOrganization();
   const [overdueCount, setOverdueCount] = useState(0);
+  const [dueTodayCount, setDueTodayCount] = useState(0);
 
-  const loadOverdueCount = useCallback(async () => {
+  const loadFollowUpBadge = useCallback(async () => {
     try {
-      const q = await apiClient.get<{ overdue?: unknown[] }>("/follow-ups/queue");
+      const q = await apiClient.get<{ overdue?: unknown[]; due_today?: unknown[] }>("/follow-ups/queue");
       setOverdueCount(q?.overdue?.length || 0);
+      setDueTodayCount(q?.due_today?.length || 0);
     } catch {
       // Ignore silently in sidebar badge
     }
@@ -39,15 +43,19 @@ export function Sidebar({ onOpenInteractionModal, onOpenAccountModal }: SidebarP
 
   useEffect(() => {
     if (!user) return;
-    loadOverdueCount();
-    const refresh = () => loadOverdueCount();
+    loadFollowUpBadge();
+    const refresh = () => loadFollowUpBadge();
     window.addEventListener("interaction_logged", refresh);
     window.addEventListener("follow_up_updated", refresh);
+    window.addEventListener("focus", refresh);
     return () => {
       window.removeEventListener("interaction_logged", refresh);
       window.removeEventListener("follow_up_updated", refresh);
+      window.removeEventListener("focus", refresh);
     };
-  }, [user, loadOverdueCount]);
+  }, [user, loadFollowUpBadge]);
+
+  const urgentFollowUpCount = overdueCount + dueTodayCount;
 
   const isManagerOrAdmin =
     hasRole("admin") || hasRole("management") || hasRole("manager") || hasRole("supervisor");
@@ -119,10 +127,15 @@ export function Sidebar({ onOpenInteractionModal, onOpenAccountModal }: SidebarP
       <div className="p-3">
         <button
           onClick={onOpenInteractionModal}
-          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-md shadow-xs transition"
+          className="w-full flex items-center justify-between gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-md shadow-xs transition"
         >
-          <PhoneCall className="w-3.5 h-3.5" />
-          <span>Log Interaction</span>
+          <span className="flex items-center gap-1.5">
+            <PhoneCall className="w-3.5 h-3.5" />
+            <span>Log Interaction</span>
+          </span>
+          <kbd className="px-1 py-0.2 bg-blue-500/60 border border-blue-400/50 rounded text-[10px] font-mono">
+            L
+          </kbd>
         </button>
       </div>
 
@@ -145,15 +158,39 @@ export function Sidebar({ onOpenInteractionModal, onOpenAccountModal }: SidebarP
             >
               <Icon className={`w-4 h-4 shrink-0 ${item.active ? "text-blue-400" : "text-slate-400"}`} />
               <span className="truncate flex-1">{item.label}</span>
-              {item.href === "/follow-ups" && overdueCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-semibold font-mono tabular-nums">
-                  {overdueCount}
+              {item.href === "/follow-ups" && urgentFollowUpCount > 0 && (
+                <span
+                  title={`${overdueCount} overdue, ${dueTodayCount} due today`}
+                  className={`px-1.5 py-0.2 rounded-full text-white text-[10px] font-semibold font-mono tabular-nums ${
+                    overdueCount > 0 ? "bg-red-600" : "bg-amber-500"
+                  }`}
+                >
+                  {urgentFollowUpCount}
                 </span>
               )}
             </Link>
           );
         })}
       </nav>
+
+      {/* Shortcuts Hint */}
+      {onOpenShortcuts && (
+        <div className="px-3 pb-2">
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded-md text-[11px] text-slate-400 hover:text-white hover:bg-slate-800/60 transition"
+          >
+            <span className="flex items-center gap-1.5">
+              <Keyboard className="w-3.5 h-3.5" />
+              <span>Shortcuts</span>
+            </span>
+            <kbd className="px-1 py-0.2 bg-slate-800 border border-slate-700 rounded text-[10px] font-mono">
+              ?
+            </kbd>
+          </button>
+        </div>
+      )}
 
       {/* User Status Footer */}
       <div className="p-3 border-t border-slate-800 bg-slate-950">

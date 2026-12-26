@@ -140,9 +140,12 @@ function EmployeeDashboardContent() {
     });
   };
 
-  const targetValue = metrics?.target_value || 25;
+  const rawTarget = metrics?.target_value ?? null;
+  const hasTarget = rawTarget !== null && rawTarget > 0;
   const creditsEarned = metrics?.patient_level_production_credits || 0;
-  const attainmentPercent = Math.min(Math.round((creditsEarned / targetValue) * 100), 100);
+  const attainmentPercent = hasTarget
+    ? Math.min(Math.round((creditsEarned / rawTarget) * 100), 100)
+    : 0;
 
   return (
         <div className="space-y-5 max-w-7xl mx-auto">
@@ -291,7 +294,15 @@ function EmployeeDashboardContent() {
                 </span>
               </div>
               <div className="text-xs font-medium text-slate-700 font-mono tabular-nums">
-                <span className="text-blue-600 font-bold">{creditsEarned}</span> / {targetValue} credits ({attainmentPercent}%)
+                {hasTarget ? (
+                  <>
+                    <span className="text-blue-600 font-bold">{creditsEarned}</span> / {rawTarget} credits ({attainmentPercent}%)
+                  </>
+                ) : (
+                  <span className="text-slate-500">
+                    <span className="text-blue-600 font-bold">{creditsEarned}</span> credits • No target set
+                  </span>
+                )}
               </div>
             </div>
             <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200">

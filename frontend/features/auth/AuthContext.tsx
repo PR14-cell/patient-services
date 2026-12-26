@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { apiClient, ApiException } from "@/lib/api";
+import { WorkstationLockModal } from "@/components/auth/WorkstationLockModal";
 
 export interface Role {
   id: string;
@@ -30,8 +31,14 @@ export interface LoginResult {
   user?: User;
 }
 
+export interface LockedUserHint {
+  full_name?: string;
+  email?: string;
+}
+
 interface AuthContextType {
   user: User | null;
+  lockedUserHint: LockedUserHint | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   isLocked: boolean;
@@ -49,10 +56,32 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 60 minutes inactivity lock
+const LOCKED_USER_HINT_KEY = "hub_locked_user_hint";
 const PUBLIC_PATHS = new Set(["/login", "/setup", "/reset-password"]);
+
+function readLockedHint(): LockedUserHint | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(LOCKED_USER_HINT_KEY);
+    return raw ? (JSON.parse(raw) as LockedUserHint) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLockedHint(hint: LockedUserHint | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (hint) sessionStorage.setItem(LOCKED_USER_HINT_KEY, JSON.stringify(hint));
+    else sessionStorage.removeItem(LOCKED_USER_HINT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [lockedUserHint, setLockedUserHint] = useState<LockedUserHint | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isLocked, setIsLocked] = useState(false);
   const [isInstalled, setIsInstalled] = useState<boolean | null>(null);
@@ -82,11 +111,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const userData = await apiClient<User>("/auth/me");
       setUser(userData);
       setIsLocked(false);
+      const hint = { full_name: userData.full_name, email: userData.email };
+      setLockedUserHint(hint);
+      saveLockedHint(hint);
     } catch (err: any) {
       if (err?.status === 423) {
         setIsLocked(true);
+        setLockedUserHint((prev) => prev || readLockedHint());
       } else {
         setUser(null);
+        setIsLocked(false);
+        setLockedUserHint(null);
+        saveLockedHint(null);
       }
     } finally {
       setIsLoading(false);
@@ -127,10 +163,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Handle global workstation lock and session expiry events
   useEffect(() => {
-    const handleLocked = () => setIsLocked(true);
+    const handleLocked = () => {
+      setIsLocked(true);
+      setLockedUserHint((prev) => prev || readLockedHint());
+    };
     const handleExpired = () => {
       setUser(null);
       setIsLocked(false);
+      setLockedUserHint(null);
+      saveLockedHint(null);
       const currentPath = pathnameRef.current;
       if (currentPath !== "/login" && currentPath !== "/setup" && currentPath !== "/reset-password") {
         router.push("/login");
@@ -186,6 +227,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     setUser(res.user);
     setIsLocked(false);
+    const hint = { full_name: res.user.full_name, email: res.user.email };
+    setLockedUserHint(hint);
+    saveLockedHint(hint);
     lastActivityRef.current = Date.now();
 
     return {
@@ -202,6 +246,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const lockWorkstation = async () => {
+    if (user) {
+      const hint = { full_name: user.full_name, email: user.email };
+      setLockedUserHint(hint);
+      saveLockedHint(hint);
+    }
     try {
       await apiClient.post("/auth/lock");
     } catch {
@@ -218,6 +267,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setUser(null);
     setIsLocked(false);
+    setLockedUserHint(null);
+    saveLockedHint(null);
     router.push("/login");
   };
 
@@ -236,6 +287,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
+        lockedUserHint,
         isLoading,
         isAuthenticated: !!user,
         isLocked,
@@ -251,6 +303,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
+      <WorkstationLockModal />
     </AuthContext.Provider>
   );
 }

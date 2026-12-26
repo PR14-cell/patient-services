@@ -383,3 +383,83 @@ async def update_patient(
     await db.commit()
     reloaded = (await db.execute(select(Patient).options(selectinload(Patient.practice)).where(Patient.id == id))).scalar_one()
     return _to_patient_read(reloaded)
+
+
+@router.post("/import/csv", summary="Bulk Import Patients from Parsed CSV Rows")
+async def import_patients_csv(
+    payload: dict,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("patients:create")),
+):
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No rows provided for import.")
+    if len(rows) > 500:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Maximum 500 rows per import.")
+
+    practices = (await db.execute(select(Practice).where(Practice.is_active.is_(True)))).scalars().all()
+    if not practices:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active practice configured.")
+    practice_by_code = {p.practice_code.upper(): p.id for p in practices}
+    default_practice_id = practices[0].id
+
+    created_count = 0
+    errors = []
+    seen_bindexes = set()
+
+    for idx, row in enumerate(rows, start=1):
+        full_name = str(row.get("full_name") or "").strip()
+        phone_raw = str(row.get("phone_number") or "").strip()
+        digits = re.sub(r"\D", "", phone_raw)
+        if not full_name:
+            errors.append({"row": idx, "error": "Missing full_name"})
+            continue
+        if len(digits) < 10:
+            errors.append({"row": idx, "error": "phone_number must have at least 10 digits"})
+            continue
+
+        norm_phone = normalize_phone_number(phone_raw)
+        acc_raw = str(row.get("account_number") or "").strip()
+        bindex = compute_blind_index(acc_raw) if acc_raw else None
+
+        if bindex:
+            if bindex in seen_bindexes:
+                errors.append({"row": idx, "error": f"Duplicate account_number in CSV ({acc_raw})"})
+                continue
+            dup = (await db.execute(select(Patient.id).where(Patient.account_number_bindex == bindex))).scalar_one_or_none()
+            if dup:
+                errors.append({"row": idx, "error": f"Duplicate account_number ({acc_raw})"})
+                continue
+            seen_bindexes.add(bindex)
+
+        pcode = str(row.get("practice_code") or "").strip().upper()
+        pid = practice_by_code.get(pcode, default_practice_id) if pcode else default_practice_id
+
+        db.add(
+            Patient(
+                practice_id=pid,
+                full_name=full_name,
+                phone_number=norm_phone,
+                email=(str(row.get("email") or "").strip() or None),
+                address=(str(row.get("address") or "").strip() or None),
+                account_number_encrypted=encrypt_field(acc_raw) if acc_raw else None,
+                account_number_bindex=bindex,
+                account_number_last4=(acc_raw[-4:] if len(acc_raw) >= 4 else acc_raw) if acc_raw else None,
+                is_active=True,
+            )
+        )
+        created_count += 1
+
+    await record_audit_event(
+        db=db,
+        action="PATIENTS_CSV_IMPORTED",
+        entity_type="Patient",
+        entity_id="bulk_import",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"created_count": created_count, "error_count": len(errors)},
+    )
+    await db.commit()
+    return {"created_count": created_count, "error_count": len(errors), "errors": errors}

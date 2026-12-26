@@ -5,7 +5,7 @@ import { useAuth } from "@/features/auth/AuthContext";
 import { Lock, AlertCircle, LogOut } from "lucide-react";
 
 export function WorkstationLockModal() {
-  const { user, isLocked, unlockWorkstation, logout } = useAuth();
+  const { user, lockedUserHint, isLocked, unlockWorkstation, logout } = useAuth();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -44,7 +44,9 @@ export function WorkstationLockModal() {
         <form onSubmit={handleUnlock} className="p-5 space-y-3.5">
           <div className="bg-slate-50 px-3 py-2 rounded-md border border-slate-200 flex items-center justify-between text-xs text-slate-600">
             <span>Signed in as:</span>
-            <span className="font-semibold text-slate-900 truncate ml-2">{user?.full_name || user?.email}</span>
+            <span className="font-semibold text-slate-900 truncate ml-2">
+              {user?.full_name || user?.email || lockedUserHint?.full_name || lockedUserHint?.email || "Active session"}
+            </span>
           </div>
 
           {error && (

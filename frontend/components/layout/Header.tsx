@@ -3,6 +3,7 @@
 import React from "react";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
+import { formatDisplayDate } from "@/lib/date";
 import { Lock, LogOut, Calendar } from "lucide-react";
 
 interface HeaderProps {
@@ -13,21 +14,10 @@ export function Header({ onOpenInteractionModal: _onOpenInteractionModal }: Head
   const { lockWorkstation, logout } = useAuth();
   const { currentWorkDate, reportingTimezone } = useOrganization();
 
-  // Format the authoritative work date
+  // Standardize work date display to YYYY-MM-DD across header, pickers, and tables
   const formattedDate = React.useMemo(() => {
     if (!currentWorkDate) return "Loading...";
-    try {
-      const [year, month, day] = currentWorkDate.split("-").map(Number);
-      const d = new Date(year, month - 1, day);
-      return new Intl.DateTimeFormat("en-US", {
-        weekday: "short",
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      }).format(d);
-    } catch {
-      return currentWorkDate;
-    }
+    return formatDisplayDate(currentWorkDate);
   }, [currentWorkDate]);
 
   return (

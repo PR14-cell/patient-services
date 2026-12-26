@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    admin_ops,
     appointments,
     audit,
     auth,
@@ -8,6 +9,7 @@ from app.api.v1.endpoints import (
     health,
     installation,
     interactions,
+    note_templates,
     organization,
     patients,
     practices,
@@ -39,3 +41,5 @@ api_router.include_router(follow_ups.router)
 api_router.include_router(appointments.router)
 api_router.include_router(production.router)
 api_router.include_router(reports.router)
+api_router.include_router(note_templates.router)
+api_router.include_router(admin_ops.router)

@@ -71,10 +71,21 @@ async def create_user(
     if not valid:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err_msg)
 
-    # Resolve roles
+    # Resolve and validate roles (prevent non-admin privilege escalation)
+    requested_roles = {r.lower().strip() for r in user_in.role_names}
+    if not requested_roles:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one role is required.")
+    caller_is_admin = any(r.name.lower() == "admin" for r in current_user.roles)
+    if "admin" in requested_roles and not caller_is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can assign the admin role.",
+        )
     role_objs = (
-        await db.execute(select(Role).where(Role.name.in_(user_in.role_names)))
+        await db.execute(select(Role).where(Role.name.in_(list(requested_roles))))
     ).scalars().all()
+    if len(role_objs) != len(requested_roles):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="One or more requested roles do not exist.")
 
     new_user = User(
         email=clean_email,
@@ -146,9 +157,20 @@ async def update_user(
         user.is_active = user_in.is_active
 
     if user_in.role_names is not None:
+        requested_roles = {r.lower().strip() for r in user_in.role_names}
+        if not requested_roles:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one role is required.")
+        caller_is_admin = any(r.name.lower() == "admin" for r in current_user.roles)
+        if "admin" in requested_roles and not caller_is_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only administrators can assign the admin role.",
+            )
         role_objs = (
-            await db.execute(select(Role).where(Role.name.in_(user_in.role_names)))
+            await db.execute(select(Role).where(Role.name.in_(list(requested_roles))))
         ).scalars().all()
+        if len(role_objs) != len(requested_roles):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="One or more requested roles do not exist.")
         user.roles = list(role_objs)
 
     if deactivated:
@@ -284,3 +306,41 @@ async def admin_reset_user_password(
         expires_at=expires_at,
         must_change_password=target_user.must_change_password,
     )
+
+
+@router.post("/{id}/revoke-sessions", summary="Admin Revoke All Active User Sessions")
+async def revoke_user_sessions(
+    id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role("admin")),
+):
+    target_user = (await db.execute(select(User).where(User.id == id))).scalar_one_or_none()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    now = datetime.now(timezone.utc)
+    result = await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == target_user.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now, revocation_reason="Sessions revoked by administrator")
+    )
+    revoked_count = result.rowcount or 0
+
+    await record_audit_event(
+        db=db,
+        action="ADMIN_SESSION_REVOKED",
+        entity_type="User",
+        entity_id=str(target_user.id),
+        user_id=current_user.id,
+        target_user_id=target_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"revoked_count": revoked_count},
+    )
+    await db.commit()
+    return {
+        "status": "success",
+        "revoked_count": revoked_count,
+        "message": f"Revoked {revoked_count} active session(s).",
+    }

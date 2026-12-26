@@ -67,6 +67,14 @@ interface Practice {
   practice_code: string;
 }
 
+interface NoteTemplateItem {
+  id: string;
+  title: string;
+  content: string;
+  category: string;
+  is_active: boolean;
+}
+
 interface InteractionModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -87,9 +95,13 @@ const CALL_SOURCE_PRESETS = [
 ];
 
 let cachedPractices: Practice[] | null = null;
+let cachedNoteTemplates: NoteTemplateItem[] | null = null;
 if (typeof window !== "undefined") {
   window.addEventListener("practices_updated", () => {
     cachedPractices = null;
+  });
+  window.addEventListener("note_templates_updated", () => {
+    cachedNoteTemplates = null;
   });
 }
 
@@ -130,6 +142,9 @@ export function InteractionModal({
   // Practices list for creating patient
   const [practices, setPractices] = useState<Practice[]>([]);
   const [isLoadingPractices, setIsLoadingPractices] = useState(false);
+
+  // Quick note templates
+  const [noteTemplates, setNoteTemplates] = useState<NoteTemplateItem[]>([]);
 
   // New Patient Form
   const [newPatient, setNewPatient] = useState({
@@ -190,6 +205,25 @@ export function InteractionModal({
       })
       .finally(() => {
         setIsLoadingPractices(false);
+      });
+  }, [isOpen]);
+
+  // Load quick note templates (cached until note_templates_updated event fires)
+  useEffect(() => {
+    if (!isOpen) return;
+    if (cachedNoteTemplates) {
+      setNoteTemplates(cachedNoteTemplates);
+      return;
+    }
+    apiClient
+      .get<NoteTemplateItem[]>("/note-templates")
+      .then((data) => {
+        const list = (data || []).filter((t) => t.is_active);
+        cachedNoteTemplates = list;
+        setNoteTemplates(list);
+      })
+      .catch(() => {
+        setNoteTemplates([]);
       });
   }, [isOpen]);
 
@@ -1063,9 +1097,31 @@ export function InteractionModal({
 
               {/* Interaction Notes */}
               <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Interaction Notes <span className="text-red-500">*</span>
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Interaction Notes <span className="text-red-500">*</span>
+                  </label>
+                </div>
+                {noteTemplates.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                    <span className="text-[11px] text-slate-400">Quick notes:</span>
+                    {noteTemplates.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() =>
+                          setNotes((prev) =>
+                            prev.trim() ? `${prev.trim()} ${tpl.content}` : tpl.content
+                          )
+                        }
+                        title={tpl.content}
+                        className="px-2 py-0.5 text-[11px] font-medium bg-slate-100 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 text-slate-700 border border-slate-200 rounded transition cursor-pointer"
+                      >
+                        + {tpl.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   required
                   rows={3}

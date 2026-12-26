@@ -211,9 +211,20 @@ async def unlock_workstation(
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
+    ip = get_client_ip(request)
+    is_allowed, retry_after = await check_login_rate_limit(db, current_user.email, ip)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed unlock attempts. Please try again in {retry_after} seconds.",
+        )
+
     if not verify_password(unlock_in.password, current_user.password_hash):
+        await record_login_attempt(db, current_user.email, ip, is_successful=False, failure_reason="Invalid unlock password")
+        await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password. Workstation remains locked.")
 
+    await record_login_attempt(db, current_user.email, ip, is_successful=True)
     user_session = getattr(request.state, "current_session", None)
     now = datetime.now(timezone.utc)
     if user_session:
@@ -256,6 +267,7 @@ async def get_me(current_user: User = Depends(get_current_active_user)):
 @router.post("/change-password", summary="Change Password")
 async def change_password(
     cp_in: ChangePasswordRequest,
+    request: Request,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -266,8 +278,19 @@ async def change_password(
     if not valid:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err_msg)
 
+    now = datetime.now(timezone.utc)
     current_user.password_hash = hash_password(cp_in.new_password)
     current_user.must_change_password = False
+
+    # Revoke any other active sessions for this user while preserving the current session
+    current_session = getattr(request.state, "current_session", None)
+    revoke_stmt = (
+        update(UserSession)
+        .where(UserSession.user_id == current_user.id, UserSession.revoked_at.is_(None))
+    )
+    if current_session:
+        revoke_stmt = revoke_stmt.where(UserSession.id != current_session.id)
+    await db.execute(revoke_stmt.values(revoked_at=now, revocation_reason="Password changed by user"))
     await db.commit()
     return {"status": "success", "message": "Password updated successfully."}
 

@@ -90,13 +90,22 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   }) => {
     let updated: OrganizationData;
     try {
+      // Read CSRF cookie so Next.js route handler can forward it properly
+      const csrfMatch =
+        typeof document !== "undefined"
+          ? document.cookie.match(/(^|;\s*)csrf_token=([^;]*)/)
+          : null;
+      const csrfToken = csrfMatch ? decodeURIComponent(csrfMatch[2]) : "";
+      const reqHeaders: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      };
+      if (csrfToken) reqHeaders["X-CSRF-Token"] = csrfToken;
+
       // Call Next.js route handler to trigger server revalidatePath
       const res = await fetch("/api/admin/organization", {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Requested-With": "XMLHttpRequest",
-        },
+        headers: reqHeaders,
         credentials: "include",
         body: JSON.stringify(branding),
       });

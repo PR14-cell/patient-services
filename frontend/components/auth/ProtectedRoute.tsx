@@ -11,17 +11,17 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
-  const { user, isAuthenticated, isLoading, hasRole } = useAuth();
+  const { user, isAuthenticated, isLoading, isLocked, hasRole } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || isLocked) return;
     if (!isAuthenticated) {
       router.replace("/login");
     } else if (user?.must_change_password) {
       router.replace("/change-password");
     }
-  }, [isLoading, isAuthenticated, user?.must_change_password, router]);
+  }, [isLoading, isLocked, isAuthenticated, user?.must_change_password, router]);
 
   if (isLoading) {
     return (
@@ -36,7 +36,8 @@ export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) 
     );
   }
 
-  if (!isAuthenticated || user?.must_change_password) {
+  // Keep protected PHI unmounted behind the global WorkstationLockModal when locked
+  if (isLocked || !isAuthenticated || user?.must_change_password) {
     return null;
   }
 

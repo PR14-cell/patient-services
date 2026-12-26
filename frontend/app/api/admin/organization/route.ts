@@ -26,7 +26,8 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
 
-    const csrfToken = req.headers.get("x-csrf-token") || req.cookies.get("csrf_token")?.value || "";
+    // Forward only the client-supplied CSRF header (never auto-copy the cookie)
+    const csrfToken = req.headers.get("x-csrf-token") || "";
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       cookie: req.headers.get("cookie") || "",
@@ -42,7 +43,7 @@ export async function PATCH(req: NextRequest) {
       body: JSON.stringify(body),
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => ({ detail: res.statusText || "Request failed" }));
 
     if (res.ok) {
       revalidatePath("/", "layout");

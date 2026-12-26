@@ -168,4 +168,18 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
         practice.practice_code = "MAIN-MED"
         await db.flush()
 
+    # 6. Seed Default Note Templates
+    from app.models.note_template import NoteTemplate
+    default_templates = [
+        ("Left Voicemail", "Left voicemail requesting a callback regarding upcoming appointment.", "Outreach"),
+        ("Confirmed Appointment", "Spoke with patient and confirmed scheduled appointment date and time.", "Scheduling"),
+        ("Insurance Verification Pending", "Follow-up needed; insurance verification is currently pending.", "Billing"),
+        ("Requested Callback", "Patient requested a callback at a more convenient time.", "Follow-up"),
+    ]
+    existing_tpl_count = (await db.execute(select(NoteTemplate.id).limit(1))).scalar_one_or_none()
+    if not existing_tpl_count:
+        for title, content, category in default_templates:
+            db.add(NoteTemplate(title=title, content=content, category=category, is_active=True))
+        await db.flush()
+
     await db.commit()

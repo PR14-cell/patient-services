@@ -138,6 +138,13 @@ async def get_todays_interactions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("interactions:read")),
 ):
+    if employee_id and employee_id != current_user.id:
+        perms = get_user_permissions(current_user)
+        if "production:read:team" not in perms and "production:read:all" not in perms:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions to inspect another employee's activity.",
+            )
     range_start = start_date or work_date or get_current_work_date()
     range_end = end_date or work_date or range_start
     target_emp = employee_id or current_user.id

@@ -356,9 +356,10 @@ export default function ManagementDashboardPage() {
                     </tr>
                   ) : (
                     filteredEmployees.map((emp) => {
-                      const target = emp.target_value || 25;
+                      const rawTarget = emp.target_value ?? null;
+                      const hasTarget = rawTarget !== null && rawTarget > 0;
                       const credits = emp.production_credits ?? 0;
-                      const attainment = Math.round((credits / target) * 100);
+                      const attainment = hasTarget ? Math.round((credits / rawTarget) * 100) : null;
 
                       return (
                         <tr key={emp.employee_id} className="hover:bg-slate-50 transition">
@@ -376,17 +377,23 @@ export default function ManagementDashboardPage() {
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-blue-600">
                             {credits}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-500">{target}</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-500">
+                            {hasTarget ? rawTarget : "—"}
+                          </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                            <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium border ${
-                              attainment >= 100
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : attainment >= 70
-                                ? "bg-blue-50 text-blue-700 border-blue-200"
-                                : "bg-amber-50 text-amber-700 border-amber-200"
-                            }`}>
-                              {attainment}%
-                            </span>
+                            {attainment !== null ? (
+                              <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium border ${
+                                attainment >= 100
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : attainment >= 70
+                                  ? "bg-blue-50 text-blue-700 border-blue-200"
+                                  : "bg-amber-50 text-amber-700 border-amber-200"
+                              }`}>
+                                {attainment}%
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <button
