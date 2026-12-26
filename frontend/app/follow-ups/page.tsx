@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
@@ -261,9 +262,13 @@ function FollowUpsContent() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-semibold text-slate-900">{task.patient_name}</span>
                     {task.patient_record_code && (
-                      <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-200">
+                      <Link
+                        href={`/patients?open=${encodeURIComponent(task.patient_record_code)}`}
+                        title="Open patient chart"
+                        className="text-[10px] font-mono font-semibold px-1.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded border border-blue-200 hover:underline transition"
+                      >
                         {task.patient_record_code}
-                      </span>
+                      </Link>
                     )}
                     {isOverdue && (
                       <span className="text-[10px] font-semibold px-1.5 py-0.5 bg-red-600 text-white rounded-sm">

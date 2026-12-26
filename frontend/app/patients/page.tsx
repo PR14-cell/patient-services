@@ -72,6 +72,8 @@ function PatientsContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  const pendingOpenCodeRef = useRef<string | null>(null);
+  const urlCheckedRef = useRef(false);
 
   // Selected patient for detail drawer
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
@@ -87,34 +89,6 @@ function PatientsContent() {
 
   // CSV Import modal
   const [importModalOpen, setImportModalOpen] = useState(false);
-
-  const loadPatients = useCallback(async (query: string = "", pageOffset: number = 0) => {
-    const seq = ++requestSeqRef.current;
-    setIsLoading(true);
-    setLoadError(null);
-    try {
-      const params = new URLSearchParams();
-      if (query) params.append("q", query);
-      params.append("limit", String(PAGE_SIZE));
-      params.append("offset", String(pageOffset));
-      const data = await apiClient.get<Patient[]>(`/patients?${params.toString()}`);
-      if (seq !== requestSeqRef.current) return;
-      const list = Array.isArray(data) ? data : [];
-      setPatients(list);
-      setHasMore(list.length === PAGE_SIZE);
-    } catch (err: any) {
-      if (seq !== requestSeqRef.current) return;
-      const msg = err?.message || "Failed to load patients";
-      setLoadError(msg);
-      showToast(msg, "error");
-      setPatients([]);
-      setHasMore(false);
-    } finally {
-      if (seq === requestSeqRef.current) {
-        setIsLoading(false);
-      }
-    }
-  }, []);
 
   const handleOpenPatientHistory = useCallback(async (patient: Patient) => {
     setSelectedPatient(patient);
@@ -136,7 +110,61 @@ function PatientsContent() {
     }
   }, []);
 
+  const loadPatients = useCallback(async (query: string = "", pageOffset: number = 0) => {
+    const seq = ++requestSeqRef.current;
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const params = new URLSearchParams();
+      if (query) params.append("q", query);
+      params.append("limit", String(PAGE_SIZE));
+      params.append("offset", String(pageOffset));
+      const data = await apiClient.get<Patient[]>(`/patients?${params.toString()}`);
+      if (seq !== requestSeqRef.current) return;
+      const list = Array.isArray(data) ? data : [];
+      setPatients(list);
+      setHasMore(list.length === PAGE_SIZE);
+      if (pendingOpenCodeRef.current) {
+        const target = pendingOpenCodeRef.current.toLowerCase();
+        const match = list.find((p) => p.record_code?.toLowerCase() === target);
+        if (match) {
+          pendingOpenCodeRef.current = null;
+          handleOpenPatientHistory(match);
+        } else if (query.toLowerCase() === target) {
+          pendingOpenCodeRef.current = null;
+        }
+      }
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      const msg = err?.message || "Failed to load patients";
+      setLoadError(msg);
+      showToast(msg, "error");
+      setPatients([]);
+      setHasMore(false);
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
+    }
+  }, [handleOpenPatientHistory]);
+
   useEffect(() => {
+    if (!urlCheckedRef.current) {
+      urlCheckedRef.current = true;
+      const params = new URLSearchParams(window.location.search);
+      const openCode = params.get("open")?.trim();
+      const queryParam = params.get("q")?.trim();
+      if (openCode) {
+        pendingOpenCodeRef.current = openCode;
+        if (searchTerm !== openCode) {
+          setSearchTerm(openCode);
+          return;
+        }
+      } else if (queryParam && searchTerm !== queryParam) {
+        setSearchTerm(queryParam);
+        return;
+      }
+    }
     const timer = setTimeout(() => {
       loadPatients(searchTerm, offset);
     }, 250);
@@ -300,7 +328,18 @@ function PatientsContent() {
                 patients.map((pat) => (
                   <tr key={pat.id} className="hover:bg-slate-50 transition">
                     <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-blue-700 whitespace-nowrap">
-                      {pat.record_code || "—"}
+                      {pat.record_code ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPatientHistory(pat)}
+                          title="Open patient chart"
+                          className="hover:underline cursor-pointer"
+                        >
+                          {pat.record_code}
+                        </button>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="py-2.5 px-3 font-semibold text-slate-900">{pat.full_name}</td>
                     <td className="py-2.5 px-3 font-mono text-slate-600">{pat.account_number_masked || "—"}</td>
