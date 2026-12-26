@@ -265,6 +265,16 @@ async def get_manager_metrics(
     )
 
 
+@router.get("/targets", response_model=List[ProductionTargetRead], summary="List Targets")
+async def list_production_targets(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("production:read:team")),
+):
+    stmt = select(ProductionTarget).order_by(ProductionTarget.created_at.desc())
+    targets = (await db.execute(stmt)).scalars().all()
+    return targets
+
+
 @router.post("/targets", response_model=ProductionTargetRead, status_code=status.HTTP_201_CREATED, summary="Set Target")
 async def create_production_target(
     target_in: ProductionTargetCreate,
@@ -284,6 +294,7 @@ async def create_production_target(
     )
     db.add(target)
     await db.commit()
+    await db.refresh(target)
     return target
 
 

@@ -223,3 +223,41 @@ async def test_management_metrics_drilldown_reports_and_org_branding(client: Asy
     ws_prod = wb_prod.active
     assert ws_prod.max_row == 2
     assert ws_prod.cell(row=2, column=3).value == "South Patient"
+
+
+@pytest.mark.asyncio
+async def test_admin_practices_and_targets_endpoints(client: AsyncClient, test_admin: User, db_session: AsyncSession):
+    # Log in as Admin
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": test_admin.email, "password": "AdminPass123!"},
+    )
+    assert login_res.status_code == 200
+    csrf_token = client.cookies.get("csrf_token")
+    headers = {"X-CSRF-Token": csrf_token} if csrf_token else {}
+
+    # GET /production/targets must return 200 (previously returned 405 Method Not Allowed)
+    targets_res = await client.get("/api/v1/production/targets")
+    assert targets_res.status_code == 200
+    assert isinstance(targets_res.json(), list)
+
+    # POST /practices -> PATCH /practices/{id} -> GET /practices?include_inactive=true
+    create_res = await client.post(
+        "/api/v1/practices",
+        json={"name": "Regression Clinic", "practice_code": "REG01", "time_zone": "America/New_York"},
+        headers=headers,
+    )
+    assert create_res.status_code == 201
+    practice_id = create_res.json()["id"]
+
+    patch_res = await client.patch(
+        f"/api/v1/practices/{practice_id}",
+        json={"name": "Regression Clinic Updated", "is_active": False},
+        headers=headers,
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["is_active"] is False
+
+    list_res = await client.get("/api/v1/practices?include_inactive=true")
+    assert list_res.status_code == 200
+    assert any(p["id"] == practice_id for p in list_res.json())
