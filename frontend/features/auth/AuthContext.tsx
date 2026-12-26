@@ -240,8 +240,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const unlockWorkstation = async (password: string) => {
     await apiClient.post("/auth/unlock", { password });
-    setIsLocked(false);
     lastActivityRef.current = Date.now();
+    // Refresh user BEFORE clearing isLocked so redirect guards never see user=null & isLocked=false
     await refreshUser();
   };
 

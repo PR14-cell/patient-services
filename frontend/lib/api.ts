@@ -140,10 +140,16 @@ export async function apiClient<T>(
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    const errorDetail = typeof (data?.detail || data?.error?.message) === "string"
+      ? (data.detail || data.error.message)
+      : "";
+    const isCredentialRejection =
+      endpoint.includes("/auth/login") ||
+      (endpoint.includes("/auth/unlock") && errorDetail.toLowerCase().includes("incorrect password"));
     if (response.status === 423 && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("workstation_locked"));
     }
-    if (response.status === 401 && typeof window !== "undefined") {
+    if (response.status === 401 && !isCredentialRejection && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("auth_session_expired"));
     }
     const errorPayload: ApiErrorPayload = data.error || {
