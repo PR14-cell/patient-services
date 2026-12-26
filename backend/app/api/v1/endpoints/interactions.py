@@ -9,9 +9,11 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import get_client_ip, get_current_active_user
 from app.db.session import get_db
 from app.models.interaction import PatientInteraction
+from app.models.patient import Patient
 from app.models.user import User
 from app.permissions.rbac import get_user_permissions, require_permission
 from app.schemas.interaction import InteractionCreate, InteractionRead
+from app.services.audit_service import record_audit_event
 from app.services.interaction_service import get_current_work_date, process_patient_interaction
 
 router = APIRouter(prefix="/interactions", tags=["Patient Interactions"])
@@ -91,6 +93,7 @@ async def record_interaction(
 @router.get("/patient/{id}", response_model=List[InteractionRead], summary="Get Patient Interaction History")
 async def get_patient_interactions(
     id: uuid.UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("interactions:read")),
 ):
@@ -104,6 +107,25 @@ async def get_patient_interactions(
         .order_by(PatientInteraction.interaction_timestamp.desc())
     )
     interactions = (await db.execute(stmt)).scalars().all()
+
+    pat_code = None
+    if interactions and interactions[0].patient:
+        pat_code = interactions[0].patient.record_code
+    else:
+        pat_code = (await db.execute(select(Patient.record_code).where(Patient.id == id))).scalar_one_or_none()
+    if pat_code is not None or interactions:
+        await record_audit_event(
+            db=db,
+            action="PATIENT_VIEWED",
+            entity_type="Patient",
+            entity_id=str(id),
+            user_id=current_user.id,
+            ip_address=get_client_ip(request),
+            request_id=getattr(request.state, "request_id", None),
+            new_values={"patient_code": pat_code} if pat_code else None,
+        )
+        await db.commit()
+
     return [_to_interaction_read(i) for i in interactions]
 
 

@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_client_ip
@@ -87,17 +88,18 @@ async def download_database_backup(
     dialect_name = bind.dialect.name if bind is not None else ("sqlite" if "sqlite" in settings.DATABASE_URL else "postgresql")
     is_sqlite = dialect_name == "sqlite"
 
-    await record_audit_event(
-        db=db,
-        action="ADMIN_BACKUP_DOWNLOADED",
-        entity_type="Database",
-        entity_id="sqlite" if is_sqlite else "postgresql",
-        user_id=current_user.id,
-        ip_address=get_client_ip(request),
-        request_id=getattr(request.state, "request_id", None),
-        new_values={"timestamp": timestamp},
-    )
-    await db.commit()
+    async def _log_backup_downloaded(backup_format: str) -> None:
+        await record_audit_event(
+            db=db,
+            action="ADMIN_BACKUP_DOWNLOADED",
+            entity_type="Database",
+            entity_id="sqlite" if is_sqlite else "postgresql",
+            user_id=current_user.id,
+            ip_address=get_client_ip(request),
+            request_id=getattr(request.state, "request_id", None),
+            new_values={"timestamp": timestamp, "format": backup_format},
+        )
+        await db.commit()
 
     if is_sqlite:
         raw_path = None
@@ -127,6 +129,7 @@ async def download_database_backup(
                 if os.path.exists(tmp_path):
                     os.unlink(tmp_path)
 
+            await _log_backup_downloaded("sqlite_db")
             return Response(
                 content=encrypt_bytes(content),
                 media_type="application/octet-stream",
@@ -135,16 +138,35 @@ async def download_database_backup(
                 },
             )
     else:
-        # PostgreSQL: try pg_dump first, otherwise export a safe JSON operational snapshot (no password hashes/secrets)
-        sync_url = settings.DATABASE_URL_SYNC.replace("postgresql+psycopg2://", "postgresql://")
+        # PostgreSQL: pass credentials via env vars (never argv) and apply a timeout
+        pg_url = make_url(settings.DATABASE_URL_SYNC)
+        pg_env = os.environ.copy()
+        if pg_url.host:
+            pg_env["PGHOST"] = pg_url.host
+        if pg_url.port:
+            pg_env["PGPORT"] = str(pg_url.port)
+        if pg_url.username:
+            pg_env["PGUSER"] = pg_url.username
+        if pg_url.password:
+            pg_env["PGPASSWORD"] = pg_url.password
+        if pg_url.database:
+            pg_env["PGDATABASE"] = pg_url.database
+
         tmp = tempfile.NamedTemporaryFile(suffix=".dump", delete=False)
         tmp_path = tmp.name
         tmp.close()
         try:
-            proc = subprocess.run(["pg_dump", "-Fc", sync_url, "-f", tmp_path], capture_output=True, text=True)
+            proc = subprocess.run(
+                ["pg_dump", "-Fc", "-f", tmp_path],
+                env=pg_env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
             if proc.returncode == 0 and os.path.getsize(tmp_path) > 0:
                 with open(tmp_path, "rb") as f:
                     content = f.read()
+                await _log_backup_downloaded("pg_dump")
                 return Response(
                     content=encrypt_bytes(content),
                     media_type="application/octet-stream",
@@ -152,7 +174,7 @@ async def download_database_backup(
                         "Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.dump.enc"',
                     },
                 )
-        except FileNotFoundError:
+        except (FileNotFoundError, subprocess.TimeoutExpired):
             pass
         finally:
             if os.path.exists(tmp_path):
@@ -183,6 +205,7 @@ async def download_database_backup(
             snapshot["tables"][tbl] = []
 
     encrypted_snapshot = encrypt_bytes(json.dumps(snapshot, default=str, indent=2).encode("utf-8"))
+    await _log_backup_downloaded("json_snapshot")
     return Response(
         content=encrypted_snapshot,
         media_type="application/octet-stream",

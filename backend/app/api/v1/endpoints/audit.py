@@ -3,10 +3,11 @@ import io
 import json
 from typing import Dict, List, Optional, Tuple
 import uuid
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_client_ip
 from app.core.security import sanitize_for_spreadsheet
 from app.db.session import get_db
 from app.models.audit import AuditLog
@@ -14,6 +15,7 @@ from app.models.patient import Patient
 from app.models.user import User
 from app.permissions.rbac import require_permission
 from app.schemas.audit import AuditLogRead
+from app.services.audit_service import record_audit_event
 
 router = APIRouter(prefix="/audit", tags=["Compliance & Audit Logs"])
 
@@ -125,7 +127,8 @@ async def get_audit_logs(
 
 @router.get("/logs/export/csv", summary="Export Audit Logs (.csv)")
 async def export_audit_logs_csv(
-    q: Optional[str] = Query(None, description="Search by action, user name, or email"),
+    request: Request,
+    q: Optional[str] = Query(None, description="Search by action, user name, email, or PT-XXXX code"),
     action: Optional[str] = Query(None),
     entity_type: Optional[str] = Query(None),
     limit: int = Query(500, le=5000),
@@ -139,14 +142,19 @@ async def export_audit_logs_csv(
         .limit(limit)
     )
     if q and q.strip():
-        term = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                AuditLog.action.ilike(term),
-                User.full_name.ilike(term),
-                User.email.ilike(term),
-            )
-        )
+        clean_q = q.strip()
+        term = f"%{clean_q}%"
+        conds = [
+            AuditLog.action.ilike(term),
+            User.full_name.ilike(term),
+            User.email.ilike(term),
+        ]
+        matched_pids = (
+            await db.execute(select(Patient.id).where(Patient.record_code.ilike(term)))
+        ).scalars().all()
+        if matched_pids:
+            conds.append(AuditLog.entity_id.in_([str(pid) for pid in matched_pids]))
+        stmt = stmt.where(or_(*conds))
     if action and action.strip():
         stmt = stmt.where(AuditLog.action.ilike(f"%{action.strip()}%"))
     if entity_type and entity_type.strip():
@@ -170,6 +178,18 @@ async def export_audit_logs_csv(
             sanitize_for_spreadsheet(log.ip_address or ""),
             sanitize_for_spreadsheet(json.dumps(log.new_values) if log.new_values else ""),
         ])
+
+    await record_audit_event(
+        db=db,
+        action="AUDIT_LOG_EXPORTED",
+        entity_type="AuditLog",
+        entity_id="csv",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"row_count": len(logs)},
+    )
+    await db.commit()
 
     return Response(
         content=buf.getvalue(),

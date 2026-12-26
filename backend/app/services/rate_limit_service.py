@@ -7,7 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.otp import LoginOTPChallenge
 from app.models.user import LoginAttempt
 
-MAX_FAILED_ATTEMPTS = 5
+MAX_FAILED_ATTEMPTS = 5          # Per (identifier, ip) pair
+MAX_IP_FAILED_ATTEMPTS = 15      # Per source IP (stops stuffing while reducing NAT false lockouts)
+MAX_ID_FAILED_ATTEMPTS = 20      # Per identifier across all IPs (mitigates 5-try account lockout DoS)
 WINDOW_MINUTES = 15
 
 MAX_OTP_REQUESTS = 3
@@ -19,11 +21,20 @@ async def check_login_rate_limit(
     identifier: str,
     ip_address: str,
 ) -> Tuple[bool, int]:
-    """Checks whether failed login attempts exceed the threshold."""
+    """Checks failed login attempts across (identifier, ip), per-IP, and per-identifier windows."""
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=WINDOW_MINUTES)
+    clean_id = identifier.lower().strip()
+
+    pair_query = select(func.count(LoginAttempt.id)).where(
+        LoginAttempt.identifier == clean_id,
+        LoginAttempt.ip_address == ip_address,
+        LoginAttempt.is_successful.is_(False),
+        LoginAttempt.attempted_at >= cutoff,
+    )
+    pair_failed_count = (await db.execute(pair_query)).scalar() or 0
 
     id_query = select(func.count(LoginAttempt.id)).where(
-        LoginAttempt.identifier == identifier.lower().strip(),
+        LoginAttempt.identifier == clean_id,
         LoginAttempt.is_successful.is_(False),
         LoginAttempt.attempted_at >= cutoff,
     )
@@ -36,8 +47,11 @@ async def check_login_rate_limit(
     )
     ip_failed_count = (await db.execute(ip_query)).scalar() or 0
 
-    max_count = max(id_failed_count, ip_failed_count)
-    if max_count >= MAX_FAILED_ATTEMPTS:
+    if (
+        pair_failed_count >= MAX_FAILED_ATTEMPTS
+        or ip_failed_count >= MAX_IP_FAILED_ATTEMPTS
+        or id_failed_count >= MAX_ID_FAILED_ATTEMPTS
+    ):
         return False, WINDOW_MINUTES * 60
 
     return True, 0

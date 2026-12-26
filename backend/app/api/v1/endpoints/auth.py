@@ -142,21 +142,6 @@ async def login(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 
-    if not user.is_active or user.deactivated_at is not None:
-        await record_login_attempt(db, login_in.email, ip, is_successful=False, failure_reason="Account deactivated")
-        await record_audit_event(
-            db=db,
-            action="USER_LOGIN_FAILED",
-            entity_type="User",
-            entity_id=str(user.id),
-            target_user_id=user.id,
-            ip_address=ip,
-            request_id=req_id,
-            new_values={"reason": "account_deactivated"},
-        )
-        await db.commit()
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated. Contact management.")
-
     if not verify_password(login_in.password, user.password_hash):
         await record_login_attempt(db, login_in.email, ip, is_successful=False, failure_reason="Invalid password")
         await record_audit_event(
@@ -171,6 +156,21 @@ async def login(
         )
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+
+    if not user.is_active or user.deactivated_at is not None:
+        await record_login_attempt(db, login_in.email, ip, is_successful=False, failure_reason="Account deactivated")
+        await record_audit_event(
+            db=db,
+            action="USER_LOGIN_FAILED",
+            entity_type="User",
+            entity_id=str(user.id),
+            target_user_id=user.id,
+            ip_address=ip,
+            request_id=req_id,
+            new_values={"reason": "account_deactivated"},
+        )
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated. Contact management.")
 
     # Successful login
     await record_login_attempt(db, login_in.email, ip, is_successful=True)
@@ -260,6 +260,16 @@ async def unlock_workstation(
 
     if not verify_password(unlock_in.password, current_user.password_hash):
         await record_login_attempt(db, current_user.email, ip, is_successful=False, failure_reason="Invalid unlock password")
+        await record_audit_event(
+            db=db,
+            action="WORKSTATION_UNLOCK_FAILED",
+            entity_type="User",
+            entity_id=str(current_user.id),
+            user_id=current_user.id,
+            target_user_id=current_user.id,
+            ip_address=ip,
+            request_id=getattr(request.state, "request_id", None),
+        )
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password. Workstation remains locked.")
 
@@ -510,7 +520,8 @@ async def reset_password_with_token(
     ip = get_client_ip(request)
     req_id = getattr(request.state, "request_id", None)
 
-    is_allowed, retry_after = await check_login_rate_limit(db, "token_reset", ip)
+    token_bucket = f"token_reset:{ip}"
+    is_allowed, retry_after = await check_login_rate_limit(db, token_bucket, ip)
     if not is_allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -537,7 +548,7 @@ async def reset_password_with_token(
         or not hmac.compare_digest(token_row.token_hash, provided_hash)
         or (ensure_utc(token_row.expires_at) or now) <= now
     ):
-        await record_login_attempt(db, "token_reset", ip, is_successful=False, failure_reason="Invalid reset token")
+        await record_login_attempt(db, token_bucket, ip, is_successful=False, failure_reason="Invalid reset token")
         await db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

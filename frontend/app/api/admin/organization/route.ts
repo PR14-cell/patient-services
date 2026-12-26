@@ -14,9 +14,9 @@ export async function GET(req: NextRequest) {
     });
     const data = await res.json();
     return NextResponse.json(data, { status: res.status });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: "Failed to fetch organization branding", details: err?.message },
+      { error: "Failed to fetch organization branding" },
       { status: 500 }
     );
   }
@@ -55,9 +55,9 @@ export async function PATCH(req: NextRequest) {
     }
 
     return NextResponse.json(data, { status: res.status });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: "Failed to update organization branding", details: err?.message },
+      { error: "Failed to update organization branding" },
       { status: 500 }
     );
   }

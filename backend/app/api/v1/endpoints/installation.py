@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password, validate_password_strength
@@ -38,6 +39,10 @@ async def get_setup_status(db: AsyncSession = Depends(get_db)):
 
 @router.post("/setup", summary="First-Time Administrator Setup")
 async def execute_initial_setup(setup_in: InitialSetupRequest, db: AsyncSession = Depends(get_db)):
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await db.execute(text("SELECT pg_advisory_xact_lock(74190261)"))
+
     admin_query = select(func.count(User.id)).join(User.roles).where(Role.name == "admin")
     admin_count = (await db.execute(admin_query)).scalar() or 0
     if admin_count > 0:
@@ -69,7 +74,14 @@ async def execute_initial_setup(setup_in: InitialSetupRequest, db: AsyncSession 
         roles=[admin_role],
     )
     db.add(new_admin)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="System is already configured. First-time setup is permanently locked.",
+        )
 
     await record_audit_event(
         db,

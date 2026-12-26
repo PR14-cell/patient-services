@@ -1,3 +1,4 @@
+import base64
 import os
 from typing import Any, ClassVar, List, Optional, Union
 from pydantic import Field, field_validator
@@ -79,6 +80,10 @@ class Settings(BaseSettings):
     REPORTING_TIMEZONE: str = "America/New_York"
 
     # Network & CORS
+    TRUSTED_PROXY_IPS: str = Field(
+        default="127.0.0.1,::1",
+        description="Comma-separated IPs/CIDRs allowed to supply X-Forwarded-For / X-Forwarded-Proto",
+    )
     CORS_ORIGINS: Union[List[str], str] = [
         "http://localhost:3100",
         "http://127.0.0.1:3100",
@@ -120,6 +125,13 @@ def validate_production_secrets(cfg: "Settings") -> None:
         insecure.append("SECRET_KEY")
     if not cfg.ENCRYPTION_KEY_SECRET or cfg.ENCRYPTION_KEY_SECRET == DEFAULT_ENCRYPTION_KEY:
         insecure.append("ENCRYPTION_KEY_SECRET")
+    else:
+        try:
+            decoded_key = base64.b64decode(cfg.ENCRYPTION_KEY_SECRET, validate=True)
+            if len(decoded_key) != 32:
+                insecure.append("ENCRYPTION_KEY_SECRET (must decode to 32 bytes)")
+        except Exception:
+            insecure.append("ENCRYPTION_KEY_SECRET (must be valid base64)")
     if not cfg.BLIND_INDEX_PEPPER or cfg.BLIND_INDEX_PEPPER == DEFAULT_BLIND_INDEX_PEPPER or len(cfg.BLIND_INDEX_PEPPER) < 32:
         insecure.append("BLIND_INDEX_PEPPER")
     if "ChangeMeInProductionPassword123!" in cfg.DATABASE_URL:

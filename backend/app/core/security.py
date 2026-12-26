@@ -292,8 +292,11 @@ def normalize_phone_number(phone: str) -> str:
 # Formula Injection Guard (CWE-1236)
 # ------------------------------------------------------------------------------
 def sanitize_for_spreadsheet(value: Any) -> Any:
-    """Guards against CSV/Formula Injection by prepending ' if text starts with formula operator."""
-    if isinstance(value, str):
-        if value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+    """Guards against CSV/Formula Injection by prepending ' if text begins with a formula operator."""
+    if isinstance(value, str) and value:
+        stripped = value.lstrip(" \t\r\n")
+        if value[0] in ("=", "+", "-", "@", "\t", "\r", "\n") or (
+            stripped and stripped[0] in ("=", "+", "-", "@")
+        ):
             return f"'{value}"
     return value

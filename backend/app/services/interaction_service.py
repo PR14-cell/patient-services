@@ -62,8 +62,11 @@ async def process_patient_interaction(
     if interaction_in.originating_follow_up_id:
         task_query = select(FollowUpTask).where(FollowUpTask.id == interaction_in.originating_follow_up_id)
         originating_task = (await db.execute(task_query)).scalar_one_or_none()
-        if originating_task:
-            sequence_id = originating_task.sequence_id
+        if not originating_task:
+            raise ValueError("Originating follow-up task not found.")
+        if originating_task.patient_id != patient.id:
+            raise ValueError("Follow-up task does not belong to the selected patient.")
+        sequence_id = originating_task.sequence_id
     else:
         # Check if there is an active sequence for this patient
         active_task_query = (

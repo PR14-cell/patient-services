@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import hmac
+import ipaddress
 import logging
 from typing import Optional
 from fastapi import Depends, HTTPException, Request, Response, status
@@ -27,11 +29,42 @@ def ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 
 
+def _is_trusted_proxy(ip_str: str) -> bool:
+    raw = getattr(settings, "TRUSTED_PROXY_IPS", "127.0.0.1,::1") or ""
+    if not ip_str or not raw.strip():
+        return False
+    try:
+        addr = ipaddress.ip_address(ip_str.strip())
+    except ValueError:
+        return False
+    for entry in raw.split(","):
+        token = entry.strip()
+        if not token:
+            continue
+        try:
+            if "/" in token:
+                if addr in ipaddress.ip_network(token, strict=False):
+                    return True
+            elif addr == ipaddress.ip_address(token):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "127.0.0.1"
+    peer_ip = request.client.host if request.client else "127.0.0.1"
+    if _is_trusted_proxy(peer_ip):
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+            # Walk right-to-left and return the first hop that is not a trusted proxy
+            for hop in reversed(hops):
+                if not _is_trusted_proxy(hop):
+                    return hop
+            if hops:
+                return hops[0]
+    return peer_ip
 
 
 def get_session_token(request: Request) -> Optional[str]:
@@ -95,7 +128,7 @@ def validate_csrf(request: Request) -> None:
             csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
             csrf_header = request.headers.get(CSRF_HEADER_NAME)
 
-            if csrf_cookie and csrf_header and csrf_cookie == csrf_header:
+            if csrf_cookie and csrf_header and hmac.compare_digest(csrf_cookie, csrf_header):
                 return
 
             raise HTTPException(
@@ -174,6 +207,23 @@ async def get_current_user(
 
     if not user_session.is_locked:
         user_session.last_activity_at = now
+
+    # Enforce temporary-password change on the backend (not just frontend redirect)
+    if user.must_change_password:
+        req_path = request.url.path.rstrip("/")
+        allowed_suffixes = (
+            "/auth/me",
+            "/auth/change-password",
+            "/auth/logout",
+            "/auth/lock",
+            "/auth/unlock",
+            "/organization",
+        )
+        if not any(req_path.endswith(suffix) for suffix in allowed_suffixes):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Password change required before accessing this resource.",
+            )
 
     request.state.current_user = user
     request.state.current_session = user_session

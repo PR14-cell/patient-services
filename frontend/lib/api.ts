@@ -114,7 +114,9 @@ export async function apiClient<T>(
       credentials: "include",
     });
   } catch (fetchErr: any) {
-    if (typeof window !== "undefined" && (url.startsWith("http://") || url.startsWith("https://"))) {
+    const method = (options.method || "GET").toUpperCase();
+    const isIdempotent = method === "GET" || method === "HEAD" || method === "OPTIONS";
+    if (isIdempotent && typeof window !== "undefined" && (url.startsWith("http://") || url.startsWith("https://"))) {
       try {
         const parsed = new URL(url);
         const relativeUrl = parsed.pathname + parsed.search;

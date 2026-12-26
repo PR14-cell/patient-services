@@ -280,10 +280,10 @@ export default function AdminPage() {
       return;
     }
 
-    // Validate file type
-    const validTypes = ["image/png", "image/jpeg", "image/svg+xml", "image/webp"];
+    // Validate file type (raster images only; blocks raw SVG scripts)
+    const validTypes = ["image/png", "image/jpeg", "image/webp"];
     if (!validTypes.includes(file.type)) {
-      setOrgErrorMsg("Please upload a PNG, JPG, SVG, or WebP image.");
+      setOrgErrorMsg("Please upload a PNG, JPG, or WebP image.");
       return;
     }
 
@@ -819,7 +819,7 @@ export default function AdminPage() {
                         <input
                           type="file"
                           ref={fileInputRef}
-                          accept="image/png, image/jpeg, image/svg+xml, image/webp"
+                          accept="image/png, image/jpeg, image/webp"
                           onChange={handleLogoFileChange}
                           className="hidden"
                           id="logo-upload-input"
@@ -845,7 +845,7 @@ export default function AdminPage() {
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        PNG, JPG, SVG, or WebP. Recommended max height 64px, maximum file size 2MB.
+                        PNG, JPG, or WebP. Recommended max height 64px, maximum file size 2MB.
                       </p>
                     </div>
                   </div>
