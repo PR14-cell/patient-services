@@ -55,6 +55,11 @@ yarn-error.log*
 out/
 .pnp
 .pnp.js
+*.tsbuildinfo
+
+# Docker local overrides & logs
+docker-compose.override.yml
+*.log
 
 # Environment Variables
 .env*.local

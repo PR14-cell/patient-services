@@ -10,12 +10,6 @@ export function getApiBaseUrl(): string {
     return base.endsWith("/api/v1") ? base : `${base}/api/v1`;
   }
 
-  const currentHostname = window.location.hostname;
-  const isBrowsingLocalhost =
-    currentHostname === "localhost" ||
-    currentHostname === "127.0.0.1" ||
-    currentHostname === "[::1]";
-
   const envUrl = process.env.NEXT_PUBLIC_API_BASE_URL || process.env.NEXT_PUBLIC_API_URL;
 
   if (envUrl && envUrl.startsWith("/")) {
@@ -29,28 +23,21 @@ export function getApiBaseUrl(): string {
         parsed.hostname === "localhost" ||
         parsed.hostname === "127.0.0.1" ||
         parsed.hostname === "0.0.0.0";
+      const isBrowserLocalhost =
+        window.location.hostname === "localhost" ||
+        window.location.hostname === "127.0.0.1" ||
+        window.location.hostname === "[::1]";
 
-      if (!isEnvLocalhost) {
+      // Only use an explicit localhost API URL when actually browsing on localhost
+      if (!isEnvLocalhost || isBrowserLocalhost) {
         return envUrl.replace(/\/+$/, "");
       }
-
-      if (!isBrowsingLocalhost) {
-        if (window.location.port === "3000") {
-          return `${window.location.protocol}//${currentHostname}:8000/api/v1`;
-        }
-        return "/api/v1";
-      }
-
-      return envUrl.replace(/\/+$/, "");
     } catch {
-      // Fall through
+      // Fall through to same-origin proxy
     }
   }
 
-  if (window.location.port === "3000") {
-    return `${window.location.protocol}//${currentHostname}:8000/api/v1`;
-  }
-
+  // Same-origin relative path works on any IP, hostname, port, or reverse proxy
   return "/api/v1";
 }
 

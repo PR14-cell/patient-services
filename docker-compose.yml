@@ -52,13 +52,16 @@ services:
       SECRET_KEY: ${SECRET_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
       ENCRYPTION_KEY_SECRET: ${ENCRYPTION_KEY_SECRET:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
       BLIND_INDEX_PEPPER: ${BLIND_INDEX_PEPPER:-abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3100,http://127.0.0.1:3100}
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-^https?://.*$}
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      # Set COOKIE_SECURE=true when serving over HTTPS
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       UPLOAD_DIR: ${UPLOAD_DIR:-/app/uploads}
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8100}:8000"
     volumes:
       - backend_hub_uploads:/app/uploads
     depends_on:
@@ -80,6 +83,9 @@ services:
     build:
       context: https://github.com/PR14-cell/patient-services.git#master:frontend
       dockerfile: Dockerfile
+      args:
+        INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:8000}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
     labels:
       org.opencontainers.image.title: "patient-services-frontend"
       org.opencontainers.image.source: "https://github.com/PR14-cell/patient-services.git"
@@ -88,10 +94,11 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      HOSTNAME: "0.0.0.0"
       INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:8000}
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
     ports:
-      - "3000:3000"
+      - "${FRONTEND_PORT:-3100}:3000"
     depends_on:
       backend:
         condition: service_healthy

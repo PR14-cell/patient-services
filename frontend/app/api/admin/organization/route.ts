@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 
-const BACKEND_URL = process.env.INTERNAL_API_URL || "http://127.0.0.1:8000";
+const BACKEND_URL = (process.env.INTERNAL_API_URL || "http://backend:8000").replace(/\/+$/, "");
 
 export async function GET(req: NextRequest) {
   try {

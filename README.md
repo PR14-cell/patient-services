@@ -33,8 +33,7 @@ Patient Services Operations Hub is a healthcare operations and daily production 
 ```
 ├── .github/workflows/
 │   ├── ci.yml                     # Pytest suite, Next.js build, and repo audit
-│   ├── docker-image.yml           # Docker image CI build
-│   └── docker-publish.yml         # Docker image publish workflow
+│   └── docker-publish.yml         # Builds & publishes backend/frontend images to GHCR
 ├── backend/
 │   ├── app/
 │   │   ├── api/v1/endpoints/      # Auth, patients, interactions, follow-ups, production, reports, admin, audit
@@ -83,22 +82,26 @@ Patient Services Operations Hub is a healthcare operations and daily production 
    ```
    (Or trigger a redeploy in Dockge/Portainer.)
 
-### URLs
+### URLs & Default Ports
 
-- **Frontend:** http://localhost:3000 (unauthenticated users are redirected directly to `/login`, or `/setup` on first launch)
-- **Backend Health:** http://localhost:8000/api/v1/health
-- **API Docs:** http://localhost:8000/api/v1/docs
+All services bind to `0.0.0.0` and the frontend proxies API requests through same-origin `/api/v1`, so the app works from `localhost`, any LAN IP, any public IP, or behind a reverse proxy without CORS issues.
+
+- **Frontend:** `http://<host-or-ip>:3100` (configurable via `FRONTEND_PORT`, unauthenticated users redirect directly to `/login`, or `/setup` on first launch)
+- **Backend Health:** `http://<host-or-ip>:8100/api/v1/health` (configurable via `BACKEND_PORT`)
+- **API Docs:** `http://<host-or-ip>:8100/api/v1/docs`
 
 ### Key Environment Variables
 
 | Variable | Description |
 | :--- | :--- |
+| `FRONTEND_PORT`, `BACKEND_PORT` | Host ports exposed by Docker Compose (defaults: `3100` / `8100`) |
 | `APP_ENV` | `development` or `production` (enforces non-default secrets and strict DB startup in production) |
 | `REPORTING_TIMEZONE` | Organization work-date timezone (default: `America/New_York`) |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL connection credentials |
 | `SECRET_KEY`, `ENCRYPTION_KEY_SECRET`, `BLIND_INDEX_PEPPER` | Required strong unique secrets for production |
 | `WEB_CONCURRENCY` | Uvicorn worker count in the backend container (default: `2`) |
-| `CORS_ORIGINS`, `COOKIE_SECURE`, `COOKIE_SAMESITE` | Cross-origin and cookie settings |
+| `CORS_ORIGINS`, `CORS_ORIGIN_REGEX` | Cross-origin settings if calling the backend port directly |
+| `COOKIE_SECURE`, `COOKIE_SAMESITE` | Set `COOKIE_SECURE=true` when serving over HTTPS |
 
 ---
 
