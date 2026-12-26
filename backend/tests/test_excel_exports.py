@@ -55,20 +55,37 @@ async def test_excel_exports(client: AsyncClient, test_admin: User, test_employe
     # Header row is row 1, data rows follow
     data_rows_hist = [row for row in ws_hist.iter_rows(min_row=2, values_only=True)]
     assert len(data_rows_hist) >= 2
-    # Verify columns include Production Credit and Production Credit Reason
+    # Verify columns include Production Credit and Production Credit Reason, and decrypted Account Number for admin
     headers_hist = [cell for cell in ws_hist.iter_rows(min_row=1, max_row=1, values_only=True)][0]
     assert "Production Credit" in headers_hist
     assert "Production Credit Reason" in headers_hist
+    exp_hist_rows = [r for r in data_rows_hist if r[0] == "Export Test Patient"]
+    assert all(r[1] == "ACC-EXP-01" for r in exp_hist_rows)
 
-    # Test 22: Daily Production Export contains ONLY the 1 qualifying credit record
+    # Test 22: Daily Production Export contains ONLY the 1 qualifying credit record with full Account Number and Notes
     res_prod = await client.get("/api/v1/reports/export/daily-production")
     assert res_prod.status_code == 200
     assert "spreadsheetml.sheet" in res_prod.headers["content-type"]
 
     wb_prod = openpyxl.load_workbook(io.BytesIO(res_prod.content))
     ws_prod = wb_prod.active
+    headers_prod = [cell for cell in ws_prod.iter_rows(min_row=1, max_row=1, values_only=True)][0]
+    assert "Notes" in headers_prod
     data_rows_prod = [row for row in ws_prod.iter_rows(min_row=2, values_only=True)]
     # Exactly 1 qualifying patient-day credit for this patient
     matching_prod = [r for r in data_rows_prod if r[2] == "Export Test Patient"]
     assert len(matching_prod) == 1
+    assert matching_prod[0][3] == "ACC-EXP-01"
     assert matching_prod[0][6] == 1.0  # Credit value = 1.00
+    assert matching_prod[0][7] == "First touchpoint"
+
+    # CSV exports also include decrypted account number (for authorized exporter) and Notes
+    res_hist_csv = await client.get("/api/v1/reports/export/interactions/csv")
+    assert res_hist_csv.status_code == 200
+    assert "ACC-EXP-01" in res_hist_csv.text
+    assert "***-**-P-01" not in res_hist_csv.text
+
+    res_prod_csv = await client.get("/api/v1/reports/export/daily-production/csv")
+    assert res_prod_csv.status_code == 200
+    assert "ACC-EXP-01" in res_prod_csv.text
+    assert "First touchpoint" in res_prod_csv.text

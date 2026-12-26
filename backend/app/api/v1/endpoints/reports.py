@@ -20,6 +20,7 @@ from app.permissions.rbac import get_user_permissions
 from app.services.audit_service import record_audit_event
 from app.services.export_service import (
     _format_local_time,
+    format_export_account_number,
     generate_daily_production_excel,
     generate_interaction_history_excel,
 )
@@ -146,7 +147,7 @@ async def export_daily_production(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Export exceeds {MAX_EXPORT_ROWS:,} rows. Narrow the date range or add filters.",
         )
-    excel_stream = await asyncio.to_thread(generate_daily_production_excel, ledgers)
+    excel_stream = await asyncio.to_thread(generate_daily_production_excel, ledgers, can_export_all)
     await record_audit_event(
         db=db,
         action="REPORT_EXPORTED",
@@ -220,7 +221,7 @@ async def export_interaction_history_csv(
         e = item.employee
         raw_phone = p.phone_number if p else ""
         phone_out = raw_phone if can_export_all else (f"***-{raw_phone[-4:]}" if len(raw_phone) >= 4 else "")
-        acc = f"***-**-{p.account_number_last4}" if p and p.account_number_last4 else "N/A"
+        acc = format_export_account_number(p, include_full=can_export_all)
         writer.writerow([
             str(item.work_date),
             _format_local_time(item.interaction_timestamp),
@@ -299,7 +300,7 @@ async def export_daily_production_csv(
         p = item.patient
         e = item.credited_employee
         inter = item.interaction
-        acc = f"***-**-{p.account_number_last4}" if p and p.account_number_last4 else "N/A"
+        acc = format_export_account_number(p, include_full=can_export_all)
         writer.writerow([
             str(item.work_date),
             sanitize_for_spreadsheet(e.email if e else "Unknown"),

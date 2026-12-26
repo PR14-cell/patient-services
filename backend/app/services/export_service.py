@@ -7,9 +7,24 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from app.core.config import settings
-from app.core.security import sanitize_for_spreadsheet
+from app.core.security import decrypt_field, sanitize_for_spreadsheet
 from app.models.interaction import PatientInteraction
 from app.models.production import ProductionLedger
+
+
+def format_export_account_number(patient: Any, include_full: bool = True) -> str:
+    """Returns decrypted account number for authorized exports, masked last-4 otherwise."""
+    if not patient:
+        return "N/A"
+    if include_full and getattr(patient, "account_number_encrypted", None):
+        try:
+            decrypted = decrypt_field(patient.account_number_encrypted)
+            if decrypted:
+                return decrypted
+        except Exception:
+            pass
+    last4 = getattr(patient, "account_number_last4", None)
+    return f"***-**-{last4}" if last4 else "N/A"
 
 
 def _format_local_time(dt) -> str:
@@ -99,7 +114,7 @@ def generate_interaction_history_excel(
         patient = item.patient
         emp = item.employee
         work_time_str = _format_local_time(item.interaction_timestamp)
-        account_no = patient.account_number_last4 if patient and patient.account_number_last4 else "N/A"
+        account_out = format_export_account_number(patient, include_full=include_contact_pii)
         credit_str = "Yes" if item.is_production_credited else "No"
         raw_phone = patient.phone_number if patient else ""
         phone_out = raw_phone if include_contact_pii else (f"***-{raw_phone[-4:]}" if len(raw_phone) >= 4 else "")
@@ -112,7 +127,7 @@ def generate_interaction_history_excel(
 
         row = [
             sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),
-            sanitize_for_spreadsheet(f"***-**-{account_no}" if account_no != "N/A" else "N/A"),
+            sanitize_for_spreadsheet(account_out),
             sanitize_for_spreadsheet(phone_out),
             sanitize_for_spreadsheet(email_out),
             sanitize_for_spreadsheet(address_out),
@@ -138,7 +153,10 @@ def generate_interaction_history_excel(
     return output
 
 
-def generate_daily_production_excel(ledgers: List[ProductionLedger]) -> io.BytesIO:
+def generate_daily_production_excel(
+    ledgers: List[ProductionLedger],
+    include_full_account: bool = True,
+) -> io.BytesIO:
     """Exports strictly qualifying patient-level production credit records."""
     wb = create_styled_workbook("Daily Production")
     ws = wb.active
@@ -151,7 +169,7 @@ def generate_daily_production_excel(ledgers: List[ProductionLedger]) -> io.Bytes
         "Credited Interaction ID",
         "Call Outcome",
         "Production Credit",
-        "Relevant Notes",
+        "Notes",
     ]
     apply_header_styling(ws, headers)
 
@@ -159,13 +177,13 @@ def generate_daily_production_excel(ledgers: List[ProductionLedger]) -> io.Bytes
         patient = item.patient
         emp = item.credited_employee
         interaction = item.interaction
-        account_no = patient.account_number_last4 if patient and patient.account_number_last4 else "N/A"
+        account_out = format_export_account_number(patient, include_full=include_full_account)
 
         row = [
             str(item.work_date),
             sanitize_for_spreadsheet(emp.email if emp else "Unknown"),
             sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),
-            sanitize_for_spreadsheet(f"***-**-{account_no}" if account_no != "N/A" else "N/A"),
+            sanitize_for_spreadsheet(account_out),
             str(item.interaction_id),
             interaction.call_outcome if interaction else "",
             float(item.credit_value),
