@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import sqlite3
 import subprocess
@@ -19,6 +20,7 @@ from app.permissions.rbac import require_role
 from app.services.audit_service import record_audit_event
 
 router = APIRouter(prefix="/admin/backup", tags=["Admin Operations"])
+logger = logging.getLogger(__name__)
 
 
 def _get_backup_dir() -> str:
@@ -195,14 +197,16 @@ async def download_database_backup(
         "note_templates",
         "audit_logs",
     ]
-    snapshot: dict = {"exported_at_utc": timestamp, "database_type": dialect_name, "tables": {}}
+    snapshot: dict = {"exported_at_utc": timestamp, "database_type": dialect_name, "tables": {}, "table_errors": []}
     for tbl in safe_tables:
         try:
             res = await db.execute(text(f"SELECT * FROM {tbl}"))
             cols = list(res.keys())
             snapshot["tables"][tbl] = [dict(zip(cols, row)) for row in res.fetchall()]
-        except Exception:
+        except Exception as exc:
+            logger.error("Backup snapshot failed for table %s: %s", tbl, exc.__class__.__name__)
             snapshot["tables"][tbl] = []
+            snapshot["table_errors"].append({"table": tbl, "error": exc.__class__.__name__})
 
     encrypted_snapshot = encrypt_bytes(json.dumps(snapshot, default=str, indent=2).encode("utf-8"))
     await _log_backup_downloaded("json_snapshot")

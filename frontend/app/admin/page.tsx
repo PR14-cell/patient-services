@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
-import { apiClient, resolveApiUrl } from "@/lib/api";
+import { apiClient, apiFetchBlob } from "@/lib/api";
 import { formatDisplayDate, formatDisplayDateTime } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
@@ -505,12 +505,7 @@ export default function AdminPage() {
     try {
       const params = new URLSearchParams();
       if (auditActionFilter.trim()) params.append("q", auditActionFilter.trim());
-      const res = await fetch(resolveApiUrl(`/audit/logs/export/csv?${params.toString()}`), {
-        method: "GET",
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
-      const blob = await res.blob();
+      const { blob } = await apiFetchBlob(`/audit/logs/export/csv?${params.toString()}`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -529,15 +524,10 @@ export default function AdminPage() {
   const handleDownloadBackup = async () => {
     setIsDownloadingBackup(true);
     try {
-      const res = await fetch(resolveApiUrl("/admin/backup/download"), {
-        method: "GET",
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error(`Backup download failed (HTTP ${res.status})`);
+      const { blob, response: res } = await apiFetchBlob("/admin/backup/download");
       const disposition = res.headers.get("Content-Disposition") || "";
       const match = disposition.match(/filename="([^"]+)"/);
       const filename = match ? match[1] : `patient_hub_backup_${Date.now()}.bin`;
-      const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

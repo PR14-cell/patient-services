@@ -205,3 +205,42 @@ apiClient.put = function <T>(
 apiClient.delete = function <T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   return apiClient<T>(endpoint, { ...options, method: "DELETE" });
 };
+
+/** Fetches a binary/blob response with full CSRF, 423 lock, and 401 expiry handling. */
+export async function apiFetchBlob(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<{ blob: Blob; response: Response }> {
+  const url = resolveApiUrl(endpoint);
+  const headers = new Headers(options.headers || {});
+  headers.set("X-Requested-With", "XMLHttpRequest");
+  const csrfToken = getCookie("csrf_token");
+  if (csrfToken && !headers.has("X-CSRF-Token")) {
+    headers.set("X-CSRF-Token", csrfToken);
+  }
+
+  const response = await fetch(url, {
+    ...options,
+    method: options.method || "GET",
+    headers,
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    if (response.status === 423 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("workstation_locked"));
+    }
+    if (response.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("auth_session_expired"));
+    }
+    const errData = await response.json().catch(() => ({}));
+    const errorPayload: ApiErrorPayload = errData.error || {
+      code: `HTTP_${response.status}`,
+      message: errData.detail || response.statusText || `Request failed (HTTP ${response.status})`,
+    };
+    throw new ApiException(response.status, errorPayload);
+  }
+
+  const blob = await response.blob();
+  return { blob, response };
+}

@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
-import { apiClient, resolveApiUrl } from "@/lib/api";
+import { apiClient, apiFetchBlob } from "@/lib/api";
+import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
 import { DateRangePresets } from "@/components/ui/DateRangePresets";
@@ -49,9 +50,13 @@ export default function ReportsPage() {
 
   useEffect(() => {
     // Include inactive practices so historical records remain filterable
-    apiClient.get<Practice[]>("/practices?include_inactive=true").then(setPractices).catch(() => {});
+    apiClient.get<Practice[]>("/practices?include_inactive=true").then(setPractices).catch((err: any) => {
+      showToast(err?.message || "Failed to load practices", "error");
+    });
     if (canExportAll) {
-      apiClient.get<Team[]>("/teams?include_inactive=true").then(setTeams).catch(() => {});
+      apiClient.get<Team[]>("/teams?include_inactive=true").then(setTeams).catch((err: any) => {
+        showToast(err?.message || "Failed to load teams", "error");
+      });
     }
   }, [canExportAll]);
 
@@ -72,20 +77,7 @@ export default function ReportsPage() {
         ? "/reports/export/interactions"
         : "/reports/export/daily-production";
       const endpoint = `${base}${format === "csv" ? "/csv" : ""}?${params.toString()}`;
-
-      const fullUrl = resolveApiUrl(endpoint);
-
-      // Trigger browser download via authenticated fetch to preserve cookies
-      const res = await fetch(fullUrl, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (!res.ok) {
-        throw new Error(`Export failed with HTTP ${res.status}`);
-      }
-
-      const blob = await res.blob();
+      const { blob } = await apiFetchBlob(endpoint);
       const downloadUrl = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = downloadUrl;

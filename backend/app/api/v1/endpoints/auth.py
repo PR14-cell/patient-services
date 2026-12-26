@@ -20,30 +20,20 @@ from app.api.deps import (
 )
 from app.core.config import settings
 from app.core.security import (
-    decrypt_totp_secret,
-    encrypt_totp_secret,
     generate_backup_codes,
-    generate_numeric_otp,
-    generate_recovery_codes,
     generate_session_token,
-    generate_totp_secret,
-    get_totp_provisioning_uri,
     hash_password,
-    hash_recovery_code,
     hash_session_token,
     validate_password_strength,
     verify_backup_code,
     verify_password,
-    verify_totp_code,
 )
 from app.db.session import get_db
 from app.models.rbac import Role
 from app.models.user import (
     BackupCode,
-    MFARecoveryCode,
     PasswordResetToken,
     User,
-    UserMFA,
     UserSession,
 )
 from app.permissions.rbac import get_user_permissions

@@ -97,7 +97,10 @@ function PatientsContent() {
     try {
       const [history, appts] = await Promise.all([
         apiClient.get<InteractionHistoryItem[]>(`/interactions/patient/${patient.id}`),
-        apiClient.get<AppointmentItem[]>(`/appointments/patient/${patient.id}`).catch(() => []),
+        apiClient.get<AppointmentItem[]>(`/appointments/patient/${patient.id}`).catch((err: any) => {
+          showToast(err?.message || "Failed to load appointments", "error");
+          return [];
+        }),
       ]);
       setPatientHistory(history || []);
       setPatientAppointments(appts || []);

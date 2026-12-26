@@ -103,21 +103,42 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
       if (csrfToken) reqHeaders["X-CSRF-Token"] = csrfToken;
 
       // Call Next.js route handler to trigger server revalidatePath
-      const res = await fetch("/api/admin/organization", {
-        method: "PATCH",
-        headers: reqHeaders,
-        credentials: "include",
-        body: JSON.stringify(branding),
-      });
-      if (!res.ok) {
-        // Fall back directly to backend API
+      let shouldFallback = false;
+      try {
+        const res = await fetch("/api/admin/organization", {
+          method: "PATCH",
+          headers: reqHeaders,
+          credentials: "include",
+          body: JSON.stringify(branding),
+        });
+        if (res.ok) {
+          updated = await res.json();
+        } else if ([404, 502, 503, 504].includes(res.status)) {
+          shouldFallback = true;
+        } else {
+          if (res.status === 423 && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("workstation_locked"));
+          } else if (res.status === 401 && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("auth_session_expired"));
+          }
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData?.detail || errData?.error || res.statusText || "Failed to update organization branding");
+        }
+      } catch (err) {
+        if (err instanceof TypeError) {
+          // Network-level failure reaching Next.js route handler -> fallback to direct API
+          shouldFallback = true;
+        } else {
+          throw err;
+        }
+      }
+      if (shouldFallback) {
         updated = await apiClient.patch<OrganizationData>("/organization", branding);
       } else {
-        updated = await res.json();
+        updated = updated!;
       }
-    } catch {
-      // Fall back directly to backend API
-      updated = await apiClient.patch<OrganizationData>("/organization", branding);
+    } catch (err) {
+      throw err;
     }
 
     setOrg((prev) => ({

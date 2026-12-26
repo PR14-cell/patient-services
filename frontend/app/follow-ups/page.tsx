@@ -81,7 +81,9 @@ function FollowUpsContent() {
 
   useEffect(() => {
     if (canManageTeamQueue && scope === "team" && users.length === 0) {
-      apiClient.get<UserOption[]>("/users").then((u) => setUsers(u || [])).catch(() => {});
+      apiClient.get<UserOption[]>("/users").then((u) => setUsers(u || [])).catch((err: any) => {
+        showToast(err?.message || "Failed to load team users", "error");
+      });
     }
   }, [canManageTeamQueue, scope, users.length]);
 

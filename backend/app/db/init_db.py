@@ -124,10 +124,6 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
         )
         db.add(org)
         await db.flush()
-    elif org.name == "The Billing Tree":
-        org.name = "Patient Services Hub"
-        org.subtitle = "Healthcare Operations & Production Portal"
-        await db.flush()
 
     # 4. Seed Organization Settings
     from app.models.organization import OrganizationSettings
@@ -141,10 +137,6 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
             logo_url=None,
         )
         db.add(org_settings)
-        await db.flush()
-    elif org_settings.organization_name == "The Billing Tree":
-        org_settings.organization_name = "Patient Services Hub"
-        org_settings.organization_subtitle = "Healthcare Operations & Production Portal"
         await db.flush()
 
     # 5. Seed Default Practice
@@ -162,10 +154,6 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
             time_zone="America/New_York",
         )
         db.add(practice)
-        await db.flush()
-    elif "The Billing Tree" in practice.name or practice.practice_code == "TBT-MAIN":
-        practice.name = "Main Medical Center"
-        practice.practice_code = "MAIN-MED"
         await db.flush()
 
     # 6. Seed Default Note Templates

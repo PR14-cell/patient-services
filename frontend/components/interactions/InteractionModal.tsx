@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { apiClient } from "@/lib/api";
+import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
 import { MyNoteTemplatesModal } from "@/components/interactions/MyNoteTemplatesModal";
@@ -116,6 +117,13 @@ if (typeof window !== "undefined") {
   window.addEventListener("call_sources_updated", () => {
     cachedCallSources = null;
   });
+  window.addEventListener("auth_caches_clear", () => {
+    cachedPractices = null;
+    cachedNoteTemplates = null;
+    cachedNoteTemplatesUserId = null;
+    cachedCallSources = null;
+    cachedCallSourcesUserId = null;
+  });
 }
 
 function formatPhoneInput(value: string): string {
@@ -150,6 +158,7 @@ export function InteractionModal({
   const [selectedPatient, setSelectedPatient] = useState<PatientLookupResult | null>(null);
   const [patientLogs, setPatientLogs] = useState<InteractionLogItem[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+  const searchSeqRef = useRef(0);
   const [showLogs, setShowLogs] = useState(true);
 
   // Practices list for creating patient
@@ -216,8 +225,9 @@ export function InteractionModal({
           }));
         }
       })
-      .catch(() => {
+      .catch((err: any) => {
         setPractices([]);
+        showToast(err?.message || "Failed to load facilities", "error");
       })
       .finally(() => {
         setIsLoadingPractices(false);
@@ -241,8 +251,9 @@ export function InteractionModal({
           cachedNoteTemplatesUserId = uid;
           setNoteTemplates(list);
         })
-        .catch(() => {
+        .catch((err: any) => {
           setNoteTemplates([]);
+          showToast(err?.message || "Failed to load note templates", "error");
         });
     };
     fetchTemplates(false);
@@ -270,8 +281,9 @@ export function InteractionModal({
           cachedCallSourcesUserId = uid;
           setCallSources(list);
         })
-        .catch(() => {
+        .catch((err: any) => {
           setCallSources(CALL_SOURCE_PRESETS);
+          showToast(err?.message || "Failed to load call sources", "error");
         });
     };
     fetchSources(false);
@@ -370,6 +382,7 @@ export function InteractionModal({
     }
 
     const timer = setTimeout(async () => {
+      const seq = ++searchSeqRef.current;
       setIsSearching(true);
       setHasSearched(true);
       try {
@@ -378,11 +391,16 @@ export function InteractionModal({
         if (cleanPhone) params.append("phone_number", cleanPhone);
         if (!cleanQuery && cleanPhone) params.append("q", cleanPhone);
         const results = await apiClient.get<PatientLookupResult[]>(`/patients/lookup?${params.toString()}`);
+        if (seq !== searchSeqRef.current) return;
         setSearchResults(results || []);
-      } catch {
+      } catch (err: any) {
+        if (seq !== searchSeqRef.current) return;
         setSearchResults([]);
+        showToast(err?.message || "Patient lookup failed", "error");
       } finally {
-        setIsSearching(false);
+        if (seq === searchSeqRef.current) {
+          setIsSearching(false);
+        }
       }
     }, 200);
 
@@ -398,8 +416,9 @@ export function InteractionModal({
       .then((logs) => {
         setPatientLogs(logs || []);
       })
-      .catch(() => {
+      .catch((err: any) => {
         setPatientLogs([]);
+        showToast(err?.message || "Failed to load previous patient logs", "error");
       })
       .finally(() => {
         setIsLoadingLogs(false);

@@ -229,7 +229,7 @@ async def process_patient_interaction(
         )
         db.add(voicemail_task)
         await db.flush()
-    elif interaction_in.follow_up_date and outcome_lower not in ("appointment booked", "confirmed", "cancellation"):
+    elif interaction_in.follow_up_date:
         general_task = FollowUpTask(
             patient_id=patient.id,
             practice_id=practice_id,

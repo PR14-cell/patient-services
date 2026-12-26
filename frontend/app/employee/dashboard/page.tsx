@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
@@ -85,6 +85,7 @@ function EmployeeDashboardContent() {
   const [activeQueueTab, setActiveQueueTab] = useState<"due_today" | "overdue" | "upcoming">("due_today");
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     if (currentWorkDate) {
@@ -94,6 +95,7 @@ function EmployeeDashboardContent() {
   }, [currentWorkDate]);
 
   const loadDashboardData = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -107,13 +109,17 @@ function EmployeeDashboardContent() {
         apiClient.get<FollowUpQueue>("/follow-ups/queue"),
         apiClient.get<InteractionItem[]>(`/interactions/today${queryStr}`),
       ]);
+      if (seq !== requestSeqRef.current) return;
       setMetrics(metricsData);
       setQueue(queueData);
       setRecentInteractions(historyData || []);
     } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
       setLoadError(err?.message || "Failed to load workspace metrics.");
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [startDate, endDate]);
 

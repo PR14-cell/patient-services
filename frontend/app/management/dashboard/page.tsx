@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
@@ -96,6 +96,7 @@ function ManagementDashboardContent() {
   const [reassigningId, setReassigningId] = useState<string | null>(null);
   const [reassignTargetEmp, setReassignTargetEmp] = useState("");
   const [reassignReason, setReassignReason] = useState("");
+  const metricsSeqRef = useRef(0);
 
   // Update dates if currentWorkDate updates initially
   useEffect(() => {
@@ -107,6 +108,7 @@ function ManagementDashboardContent() {
 
   const loadManagementData = useCallback(async () => {
     if (!startDate) return;
+    const seq = ++metricsSeqRef.current;
     setIsLoading(true);
     try {
       const params = new URLSearchParams();
@@ -115,11 +117,15 @@ function ManagementDashboardContent() {
       const res = await apiClient.get<ManagerData>(
         `/production/management/metrics?${params.toString()}`
       );
+      if (seq !== metricsSeqRef.current) return;
       setData(res);
     } catch (err: any) {
+      if (seq !== metricsSeqRef.current) return;
       showToast(err?.message || "Failed to load production metrics", "error");
     } finally {
-      setIsLoading(false);
+      if (seq === metricsSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [startDate, endDate]);
 
@@ -172,8 +178,9 @@ function ManagementDashboardContent() {
         `/interactions/employee/${emp.employee_id}?${params.toString()}`
       );
       setDrilldownInteractions(res || []);
-    } catch {
+    } catch (err: any) {
       setDrilldownInteractions([]);
+      showToast(err?.message || "Failed to load employee activity", "error");
     } finally {
       setIsDrilldownLoading(false);
     }

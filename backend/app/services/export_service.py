@@ -1,4 +1,5 @@
 import io
+import logging
 from datetime import date, timezone
 from typing import Any, List, Optional
 from zoneinfo import ZoneInfo
@@ -11,6 +12,8 @@ from app.core.security import decrypt_field, sanitize_for_spreadsheet
 from app.models.interaction import PatientInteraction
 from app.models.production import ProductionLedger
 
+logger = logging.getLogger(__name__)
+
 
 def format_export_account_number(patient: Any, include_full: bool = True) -> str:
     """Returns decrypted account number for authorized exports, masked last-4 otherwise."""
@@ -21,8 +24,8 @@ def format_export_account_number(patient: Any, include_full: bool = True) -> str
             decrypted = decrypt_field(patient.account_number_encrypted)
             if decrypted:
                 return decrypted
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to decrypt account number for export: %s", exc.__class__.__name__)
     last4 = getattr(patient, "account_number_last4", None)
     return f"***-**-{last4}" if last4 else "N/A"
 

@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { apiClient, ApiException } from "@/lib/api";
+import { showToast } from "@/lib/toast";
 import { WorkstationLockModal } from "@/components/auth/WorkstationLockModal";
 
 export interface Role {
@@ -172,6 +173,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setIsLocked(false);
       setLockedUserHint(null);
       saveLockedHint(null);
+      window.dispatchEvent(new CustomEvent("auth_caches_clear"));
       const currentPath = pathnameRef.current;
       if (currentPath !== "/login" && currentPath !== "/setup" && currentPath !== "/reset-password") {
         router.push("/login");
@@ -254,7 +256,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiClient.post("/auth/lock");
     } catch {
-      // ignore
+      showToast("Screen locked locally (could not reach server)", "error");
     }
     setIsLocked(true);
   };
@@ -263,12 +265,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiClient.post("/auth/logout");
     } catch {
-      // ignore
+      // Proceed with local sign-out even if server session is already gone
     }
     setUser(null);
     setIsLocked(false);
     setLockedUserHint(null);
     saveLockedHint(null);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("auth_caches_clear"));
+    }
     router.push("/login");
   };
 
