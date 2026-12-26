@@ -20,6 +20,7 @@ class FollowUpTaskRead(BaseModel):
 
     id: uuid.UUID
     patient_id: uuid.UUID
+    patient_record_code: Optional[str] = None
     patient_name: Optional[str] = None
     patient_phone: Optional[str] = None
     patient_account_masked: Optional[str] = None

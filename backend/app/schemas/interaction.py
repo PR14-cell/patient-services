@@ -64,6 +64,7 @@ class InteractionRead(BaseModel):
 
     id: uuid.UUID
     patient_id: uuid.UUID
+    patient_record_code: Optional[str] = None
     patient_name: Optional[str] = None
     practice_id: uuid.UUID
     employee_id: uuid.UUID

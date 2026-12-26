@@ -55,14 +55,17 @@ async def test_excel_exports(client: AsyncClient, test_admin: User, test_employe
     # Header row is row 1, data rows follow
     data_rows_hist = [row for row in ws_hist.iter_rows(min_row=2, values_only=True)]
     assert len(data_rows_hist) >= 2
-    # Verify columns include Production Credit and Production Credit Reason, and decrypted Account Number for admin
+    # Verify columns include Record ID, Production Credit, Production Credit Reason, and decrypted Account Number
     headers_hist = [cell for cell in ws_hist.iter_rows(min_row=1, max_row=1, values_only=True)][0]
+    assert "Record ID" in headers_hist
     assert "Production Credit" in headers_hist
     assert "Production Credit Reason" in headers_hist
-    exp_hist_rows = [r for r in data_rows_hist if r[0] == "Export Test Patient"]
-    assert all(r[1] == "ACC-EXP-01" for r in exp_hist_rows)
+    exp_hist_rows = [r for r in data_rows_hist if r[1] == "Export Test Patient"]
+    assert len(exp_hist_rows) >= 2
+    assert all(r[0] and r[0].startswith("PT-") for r in exp_hist_rows)
+    assert all(r[2] == "ACC-EXP-01" for r in exp_hist_rows)
 
-    # Test 22: Daily Production Export contains ONLY the 1 qualifying credit record with full Account Number and Notes
+    # Test 22: Daily Production Export contains ONLY the 1 qualifying credit record with Record ID, Account Number, Attempt, and Notes
     res_prod = await client.get("/api/v1/reports/export/daily-production")
     assert res_prod.status_code == 200
     assert "spreadsheetml.sheet" in res_prod.headers["content-type"]
@@ -70,16 +73,18 @@ async def test_excel_exports(client: AsyncClient, test_admin: User, test_employe
     wb_prod = openpyxl.load_workbook(io.BytesIO(res_prod.content))
     ws_prod = wb_prod.active
     headers_prod = [cell for cell in ws_prod.iter_rows(min_row=1, max_row=1, values_only=True)][0]
+    assert "Record ID" in headers_prod
     assert "Notes" in headers_prod
     assert "Call Attempt" in headers_prod
     data_rows_prod = [row for row in ws_prod.iter_rows(min_row=2, values_only=True)]
     # Exactly 1 qualifying patient-day credit for this patient
-    matching_prod = [r for r in data_rows_prod if r[2] == "Export Test Patient"]
+    matching_prod = [r for r in data_rows_prod if r[3] == "Export Test Patient"]
     assert len(matching_prod) == 1
-    assert matching_prod[0][3] == "ACC-EXP-01"
-    assert matching_prod[0][6] == 1  # Attempt #1
-    assert matching_prod[0][7] == 1.0  # Credit value = 1.00
-    assert matching_prod[0][8] == "First touchpoint"
+    assert matching_prod[0][2] and matching_prod[0][2].startswith("PT-")
+    assert matching_prod[0][4] == "ACC-EXP-01"
+    assert matching_prod[0][7] == 1  # Attempt #1
+    assert matching_prod[0][8] == 1.0  # Credit value = 1.00
+    assert matching_prod[0][9] == "First touchpoint"
 
     # Attempt filter works on interactions export (attempt #2 excludes attempt #1)
     res_att2 = await client.get("/api/v1/reports/export/interactions/csv?attempt_number=2")

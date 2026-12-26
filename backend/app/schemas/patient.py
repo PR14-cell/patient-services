@@ -53,6 +53,7 @@ class PatientRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    record_code: Optional[str] = None
     practice_id: uuid.UUID
     practice_name: Optional[str] = None
     full_name: str
@@ -90,6 +91,7 @@ class LastInteractionSummary(BaseModel):
 
 class PatientLookupResult(BaseModel):
     id: uuid.UUID
+    record_code: Optional[str] = None
     practice_id: uuid.UUID
     practice_name: Optional[str] = None
     full_name: str

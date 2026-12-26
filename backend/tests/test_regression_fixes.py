@@ -214,7 +214,8 @@ async def test_management_metrics_drilldown_reports_and_org_branding(client: Asy
     wb = openpyxl.load_workbook(io.BytesIO(exp_res.content))
     ws = wb.active
     assert ws.max_row == 2
-    assert ws.cell(row=2, column=1).value == "North Patient"
+    assert ws.cell(row=2, column=1).value.startswith("PT-")
+    assert ws.cell(row=2, column=2).value == "North Patient"
 
     # Filtered Production Excel export by team_id (Beta Team only -> 1 data row)
     prod_exp = await client.get(f"/api/v1/reports/export/daily-production?team_id={team2.id}")
@@ -222,7 +223,8 @@ async def test_management_metrics_drilldown_reports_and_org_branding(client: Asy
     wb_prod = openpyxl.load_workbook(io.BytesIO(prod_exp.content))
     ws_prod = wb_prod.active
     assert ws_prod.max_row == 2
-    assert ws_prod.cell(row=2, column=3).value == "South Patient"
+    assert ws_prod.cell(row=2, column=3).value.startswith("PT-")
+    assert ws_prod.cell(row=2, column=4).value == "South Patient"
 
 
 @pytest.mark.asyncio

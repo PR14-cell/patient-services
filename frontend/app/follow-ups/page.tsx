@@ -12,6 +12,7 @@ import { Clock, Search, PhoneCall, RefreshCw, XCircle } from "lucide-react";
 interface FollowUpTask {
   id: string;
   patient_id: string;
+  patient_record_code?: string | null;
   patient_name?: string;
   patient_phone?: string;
   patient_account_masked?: string;
@@ -259,6 +260,11 @@ function FollowUpsContent() {
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-semibold text-slate-900">{task.patient_name}</span>
+                    {task.patient_record_code && (
+                      <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-200">
+                        {task.patient_record_code}
+                      </span>
+                    )}
                     {isOverdue && (
                       <span className="text-[10px] font-semibold px-1.5 py-0.5 bg-red-600 text-white rounded-sm">
                         Overdue

@@ -20,9 +20,11 @@ router = APIRouter(prefix="/interactions", tags=["Patient Interactions"])
 def _to_interaction_read(i: PatientInteraction) -> InteractionRead:
     emp_name = i.employee.full_name if getattr(i, "employee", None) else "Unknown"
     patient_name = i.patient.full_name if getattr(i, "patient", None) else None
+    patient_record_code = i.patient.record_code if getattr(i, "patient", None) else None
     return InteractionRead(
         id=i.id,
         patient_id=i.patient_id,
+        patient_record_code=patient_record_code,
         patient_name=patient_name,
         practice_id=i.practice_id,
         employee_id=i.employee_id,

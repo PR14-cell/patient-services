@@ -271,6 +271,7 @@ async def process_patient_interaction(
         ip_address=ip_address,
         request_id=request_id,
         new_values={
+            "patient_code": patient.record_code,
             "patient_id": str(patient.id),
             "call_direction": interaction.call_direction,
             "call_outcome": interaction.call_outcome,

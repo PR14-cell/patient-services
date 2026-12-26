@@ -58,6 +58,7 @@ interface FollowUpQueue {
 interface InteractionItem {
   id: string;
   patient_id: string;
+  patient_record_code?: string | null;
   patient_name?: string;
   work_date: string;
   interaction_timestamp: string;
@@ -448,9 +449,14 @@ function EmployeeDashboardContent() {
                               })
                             }
                             title="Open patient"
-                            className="text-xs font-semibold text-slate-900 hover:text-blue-600 hover:underline cursor-pointer text-left"
+                            className="text-xs font-semibold text-slate-900 hover:text-blue-600 hover:underline cursor-pointer text-left inline-flex items-center gap-1.5"
                           >
-                            {item.patient_name || "Patient Record"}
+                            <span>{item.patient_name || "Patient Record"}</span>
+                            {item.patient_record_code && (
+                              <span className="font-mono text-[10px] font-medium px-1 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                {item.patient_record_code}
+                              </span>
+                            )}
                           </button>
                           <span className="text-[10px] text-slate-400 font-mono">
                             Attempt #{item.attempt_number}

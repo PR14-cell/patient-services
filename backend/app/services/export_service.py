@@ -90,6 +90,7 @@ def generate_interaction_history_excel(
     ws = wb.active
 
     headers = [
+        "Record ID",
         "Patient Name",
         "Account Number",
         "Phone Number",
@@ -126,6 +127,7 @@ def generate_interaction_history_excel(
         )
 
         row = [
+            sanitize_for_spreadsheet(patient.record_code if patient and patient.record_code else ""),
             sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),
             sanitize_for_spreadsheet(account_out),
             sanitize_for_spreadsheet(phone_out),
@@ -164,6 +166,7 @@ def generate_daily_production_excel(
     headers = [
         "Work Date",
         "Credited Employee Username",
+        "Record ID",
         "Patient Name",
         "Account Number",
         "Credited Interaction ID",
@@ -183,6 +186,7 @@ def generate_daily_production_excel(
         row = [
             str(item.work_date),
             sanitize_for_spreadsheet(emp.email if emp else "Unknown"),
+            sanitize_for_spreadsheet(patient.record_code if patient and patient.record_code else ""),
             sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),
             sanitize_for_spreadsheet(account_out),
             str(item.interaction_id),

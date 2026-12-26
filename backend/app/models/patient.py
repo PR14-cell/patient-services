@@ -18,6 +18,8 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
     )
     full_name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+    # Non-PHI internal identifier for safe communication and audit logging (e.g. PT-1001)
+    record_code: Mapped[Optional[str]] = mapped_column(String(20), unique=True, index=True, nullable=True)
     # Encrypted at rest (AES-256-GCM) with keyed HMAC blind index for exact search
     phone_number: Mapped[str] = mapped_column(EncryptedString(512), nullable=False)
     phone_number_bindex: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)

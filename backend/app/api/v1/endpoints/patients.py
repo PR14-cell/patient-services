@@ -25,6 +25,11 @@ from app.schemas.patient import (
     PatientUpdate,
 )
 from app.services.audit_service import record_audit_event
+from app.services.patient_code_service import (
+    RECORD_CODE_PREFIX,
+    allocate_next_record_code_number,
+    generate_next_patient_code,
+)
 
 router = APIRouter(prefix="/patients", tags=["Patient Directory & Lookup"])
 
@@ -34,6 +39,7 @@ def _to_patient_read(p: Patient) -> PatientRead:
     practice_name = p.practice.name if getattr(p, "practice", None) else None
     return PatientRead(
         id=p.id,
+        record_code=p.record_code,
         practice_id=p.practice_id,
         practice_name=practice_name,
         full_name=p.full_name,
@@ -67,6 +73,7 @@ def _build_patient_search_conditions(term: str) -> list:
 
     conditions = [
         Patient.full_name.ilike(f"%{clean}%"),
+        Patient.record_code.ilike(f"%{clean}%"),
     ]
     if norm_phone:
         conditions.append(Patient.phone_number_bindex == compute_blind_index(norm_phone))
@@ -184,6 +191,7 @@ async def quick_patient_lookup(
         results.append(
             PatientLookupResult(
                 id=p.id,
+                record_code=p.record_code,
                 practice_id=p.practice_id,
                 practice_name=p.practice.name if p.practice else None,
                 full_name=p.full_name,
@@ -279,7 +287,9 @@ async def create_patient(
         bindex_acc = compute_blind_index(raw_acc)
         last4_acc = raw_acc[-4:] if len(raw_acc) >= 4 else raw_acc
 
+    record_code = await generate_next_patient_code(db)
     new_patient = Patient(
+        record_code=record_code,
         practice_id=practice_id,
         full_name=patient_in.full_name.strip(),
         phone_number=norm_phone,
@@ -306,7 +316,7 @@ async def create_patient(
         user_id=current_user.id,
         ip_address=ip,
         request_id=req_id,
-        new_values={"practice_id": str(practice_id), "has_account_number": bool(bindex_acc)},
+        new_values={"patient_code": new_patient.record_code, "practice_id": str(practice_id), "has_account_number": bool(bindex_acc)},
     )
     await db.commit()
 
@@ -334,6 +344,7 @@ async def get_patient(
         user_id=current_user.id,
         ip_address=get_client_ip(request),
         request_id=getattr(request.state, "request_id", None),
+        new_values={"patient_code": patient.record_code},
     )
     await db.commit()
     return _to_patient_read(patient)
@@ -432,6 +443,7 @@ async def import_patients_csv(
     created_count = 0
     errors = []
     seen_bindexes = set()
+    next_code_num = await allocate_next_record_code_number(db)
 
     for idx, row in enumerate(rows, start=1):
         full_name = str(row.get("full_name") or "").strip()
@@ -463,6 +475,7 @@ async def import_patients_csv(
 
         db.add(
             Patient(
+                record_code=f"{RECORD_CODE_PREFIX}{next_code_num}",
                 practice_id=pid,
                 full_name=full_name,
                 phone_number=norm_phone,
@@ -476,6 +489,7 @@ async def import_patients_csv(
                 is_active=True,
             )
         )
+        next_code_num += 1
         created_count += 1
 
     await record_audit_event(

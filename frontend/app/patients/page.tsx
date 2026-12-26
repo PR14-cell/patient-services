@@ -22,6 +22,7 @@ import {
 
 interface Patient {
   id: string;
+  record_code?: string | null;
   practice_id: string;
   practice_name?: string;
   full_name: string;
@@ -232,7 +233,7 @@ function PatientsContent() {
             <input
               type="text"
               data-global-search="true"
-              placeholder="Search by name, phone, or account #..."
+              placeholder="Search by record ID (PT-1001), name, phone, or account #..."
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
@@ -259,6 +260,7 @@ function PatientsContent() {
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
+                <th className="py-2.5 px-3 whitespace-nowrap">Record ID</th>
                 <th className="py-2.5 px-3">Name</th>
                 <th className="py-2.5 px-3">Account #</th>
                 <th className="py-2.5 px-3">Phone</th>
@@ -271,13 +273,13 @@ function PatientsContent() {
             <tbody className="divide-y divide-slate-100 text-slate-800">
               {isLoading ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                  <td colSpan={8} className="py-10 text-center text-slate-400">
                     Loading patients...
                   </td>
                 </tr>
               ) : loadError ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-red-600 space-y-2">
+                  <td colSpan={8} className="py-10 text-center text-red-600 space-y-2">
                     <div className="font-medium">{loadError}</div>
                     <button
                       type="button"
@@ -290,13 +292,16 @@ function PatientsContent() {
                 </tr>
               ) : patients.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                  <td colSpan={8} className="py-10 text-center text-slate-400">
                     No patients found.
                   </td>
                 </tr>
               ) : (
                 patients.map((pat) => (
                   <tr key={pat.id} className="hover:bg-slate-50 transition">
+                    <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-blue-700 whitespace-nowrap">
+                      {pat.record_code || "—"}
+                    </td>
                     <td className="py-2.5 px-3 font-semibold text-slate-900">{pat.full_name}</td>
                     <td className="py-2.5 px-3 font-mono text-slate-600">{pat.account_number_masked || "—"}</td>
                     <td className="py-2.5 px-3 font-mono tabular-nums">{pat.phone_number}</td>
@@ -369,7 +374,14 @@ function PatientsContent() {
           <div className="w-full max-w-2xl bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden my-6">
             <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white border-b border-slate-800">
               <div>
-                <h3 className="text-xs font-semibold">{selectedPatient.full_name}</h3>
+                <h3 className="text-xs font-semibold flex items-center gap-2">
+                  <span>{selectedPatient.full_name}</span>
+                  {selectedPatient.record_code && (
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-blue-300 border border-slate-700">
+                      {selectedPatient.record_code}
+                    </span>
+                  )}
+                </h3>
                 <p className="text-[11px] text-slate-400 font-mono tabular-nums">
                   {selectedPatient.phone_number}{" "}
                   {selectedPatient.account_number_masked && `• ${selectedPatient.account_number_masked}`}

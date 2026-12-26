@@ -42,6 +42,7 @@ interface LastInteraction {
 
 interface PatientLookupResult {
   id: string;
+  record_code?: string | null;
   practice_id: string;
   practice_name?: string;
   full_name: string;
@@ -915,6 +916,11 @@ export function InteractionModal({
             <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-md flex items-center justify-between text-xs">
               <div>
                 <span className="font-semibold text-slate-900">{selectedPatient.full_name}</span>
+                {selectedPatient.record_code && (
+                  <span className="ml-2 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                    {selectedPatient.record_code}
+                  </span>
+                )}
                 <span className="text-slate-500 ml-2 font-mono tabular-nums">Phone: {selectedPatient.phone_number}</span>
                 {selectedPatient.account_number_masked && (
                   <span className="text-slate-500 ml-2 font-mono">({selectedPatient.account_number_masked})</span>

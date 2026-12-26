@@ -224,7 +224,7 @@ async def export_interaction_history_csv(
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow([
-        "Work Date", "Time", "Patient Name", "Account Number", "Phone", "Employee",
+        "Work Date", "Time", "Record ID", "Patient Name", "Account Number", "Phone", "Employee",
         "Direction", "Attempt", "Source", "Outcome", "Notes", "Production Credit",
     ])
     for item in interactions:
@@ -236,6 +236,7 @@ async def export_interaction_history_csv(
         writer.writerow([
             str(item.work_date),
             _format_local_time(item.interaction_timestamp),
+            sanitize_for_spreadsheet(p.record_code if p and p.record_code else ""),
             sanitize_for_spreadsheet(p.full_name if p else "Unknown"),
             sanitize_for_spreadsheet(acc),
             sanitize_for_spreadsheet(phone_out),
@@ -311,7 +312,7 @@ async def export_daily_production_csv(
     ledgers = (await db.execute(stmt.limit(MAX_EXPORT_ROWS))).scalars().all()
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["Work Date", "Employee", "Patient Name", "Account Number", "Outcome", "Attempt", "Credit", "Notes"])
+    writer.writerow(["Work Date", "Employee", "Record ID", "Patient Name", "Account Number", "Outcome", "Attempt", "Credit", "Notes"])
     for item in ledgers:
         p = item.patient
         e = item.credited_employee
@@ -320,6 +321,7 @@ async def export_daily_production_csv(
         writer.writerow([
             str(item.work_date),
             sanitize_for_spreadsheet(e.email if e else "Unknown"),
+            sanitize_for_spreadsheet(p.record_code if p and p.record_code else ""),
             sanitize_for_spreadsheet(p.full_name if p else "Unknown"),
             sanitize_for_spreadsheet(acc),
             inter.call_outcome if inter else "",

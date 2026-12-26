@@ -35,6 +35,7 @@ def _to_task_read(
     return FollowUpTaskRead(
         id=t.id,
         patient_id=t.patient_id,
+        patient_record_code=p.record_code if p else None,
         patient_name=p.full_name if p else "Unknown",
         patient_phone=p.phone_number if p else "",
         patient_account_masked=masked,

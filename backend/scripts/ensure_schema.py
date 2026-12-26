@@ -45,6 +45,7 @@ def _ensure_missing_columns(sync_conn) -> None:
         ("users", "custom_call_sources", f"ALTER TABLE users ADD COLUMN custom_call_sources {json_type}"),
         ("users", "hidden_note_template_ids", f"ALTER TABLE users ADD COLUMN hidden_note_template_ids {json_type}"),
         ("note_templates", "user_id", f"ALTER TABLE note_templates ADD COLUMN user_id {uuid_type}"),
+        ("patients", "record_code", "ALTER TABLE patients ADD COLUMN record_code VARCHAR(20)"),
         ("patients", "phone_number_bindex", "ALTER TABLE patients ADD COLUMN phone_number_bindex VARCHAR(64)"),
         ("patients", "phone_number_last4", "ALTER TABLE patients ADD COLUMN phone_number_last4 VARCHAR(4)"),
     ]
@@ -54,6 +55,27 @@ def _ensure_missing_columns(sync_conn) -> None:
         if cols and col not in cols:
             logger.info("Adding missing column %s.%s", table, col)
             sync_conn.execute(text(ddl))
+
+    # Backfill missing patient record_code values (PT-1001, PT-1002, ...)
+    pat_cols = _column_names(sync_conn, "patients")
+    if "record_code" in pat_cols:
+        existing_codes = [
+            r[0] for r in sync_conn.execute(text("SELECT record_code FROM patients WHERE record_code IS NOT NULL")).fetchall()
+        ]
+        max_num = 1000
+        for c in existing_codes:
+            if isinstance(c, str) and c.upper().startswith("PT-") and c[3:].isdigit():
+                max_num = max(max_num, int(c[3:]))
+        missing_rows = sync_conn.execute(
+            text("SELECT id FROM patients WHERE record_code IS NULL ORDER BY created_at ASC")
+        ).fetchall()
+        if missing_rows:
+            logger.info("Backfilling record_code for %d existing patient(s)", len(missing_rows))
+            for idx, row in enumerate(missing_rows, start=max_num + 1):
+                sync_conn.execute(
+                    text("UPDATE patients SET record_code = :code WHERE id = :id"),
+                    {"code": f"PT-{idx}", "id": row[0]},
+                )
 
     # Widen patients.phone_number to VARCHAR(512) on PostgreSQL for AES-256-GCM ciphertext
     if dialect == "postgresql":
@@ -69,6 +91,7 @@ def _ensure_missing_columns(sync_conn) -> None:
 
         for idx_ddl in (
             "CREATE INDEX IF NOT EXISTS ix_note_templates_user_id ON note_templates (user_id)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_patients_record_code ON patients (record_code)",
             "CREATE INDEX IF NOT EXISTS ix_patients_phone_number_bindex ON patients (phone_number_bindex)",
             "CREATE INDEX IF NOT EXISTS ix_patients_phone_number_last4 ON patients (phone_number_last4)",
         ):
