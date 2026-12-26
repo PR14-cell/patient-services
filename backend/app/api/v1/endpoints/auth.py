@@ -470,6 +470,13 @@ async def reset_password_with_token(
     ip = get_client_ip(request)
     req_id = getattr(request.state, "request_id", None)
 
+    is_allowed, retry_after = await check_login_rate_limit(db, "token_reset", ip)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many attempts. Please try again in {retry_after} seconds.",
+        )
+
     valid, err_msg = validate_password_strength(reset_in.new_password)
     if not valid:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err_msg)
@@ -490,6 +497,8 @@ async def reset_password_with_token(
         or not hmac.compare_digest(token_row.token_hash, provided_hash)
         or (ensure_utc(token_row.expires_at) or now) <= now
     ):
+        await record_login_attempt(db, "token_reset", ip, is_successful=False, failure_reason="Invalid reset token")
+        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Reset link is invalid or has expired.",

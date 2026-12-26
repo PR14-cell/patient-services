@@ -28,12 +28,9 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         request.state.request_id = req_id
         token = request_id_ctx_var.set(req_id)
 
-        start_time = time.perf_counter()
         try:
             response = await call_next(request)
-            duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
             response.headers["X-Request-ID"] = req_id
-            response.headers["X-Response-Time-Ms"] = str(duration_ms)
             return response
         finally:
             request_id_ctx_var.reset(token)

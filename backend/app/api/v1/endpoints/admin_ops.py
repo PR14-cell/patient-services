@@ -132,7 +132,6 @@ async def download_database_backup(
                 media_type="application/octet-stream",
                 headers={
                     "Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.db.enc"',
-                    "X-Backup-Encrypted": "AES-256-GCM",
                 },
             )
     else:
@@ -151,7 +150,6 @@ async def download_database_backup(
                     media_type="application/octet-stream",
                     headers={
                         "Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.dump.enc"',
-                        "X-Backup-Encrypted": "AES-256-GCM",
                     },
                 )
         except FileNotFoundError:
@@ -190,6 +188,5 @@ async def download_database_backup(
         media_type="application/octet-stream",
         headers={
             "Content-Disposition": f'attachment; filename="patient_hub_backup_{timestamp}.json.enc"',
-            "X-Backup-Encrypted": "AES-256-GCM",
         },
     )

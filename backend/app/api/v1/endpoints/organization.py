@@ -58,8 +58,8 @@ async def get_organization(
         organization_name=name,
         organization_subtitle=subtitle,
         logo_url=logo,
-        phone=phone,
-        email=email,
+        phone=None,
+        email=None,
         reporting_timezone=settings.REPORTING_TIMEZONE,
         current_work_date=get_current_work_date(),
     )

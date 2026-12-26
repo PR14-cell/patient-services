@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiClient } from "@/lib/api";
-import { Shield, CheckCircle2, AlertCircle, ArrowRight } from "lucide-react";
+import { Building2, CheckCircle2, AlertCircle, ArrowRight } from "lucide-react";
 
 export default function SetupPage() {
   const router = useRouter();
@@ -47,7 +47,7 @@ export default function SetupPage() {
       <div className="w-full max-w-md bg-white rounded-md shadow-sm border border-slate-200 overflow-hidden">
         <div className="px-6 pt-6 pb-5 text-center border-b border-slate-100 bg-white">
           <div className="w-10 h-10 rounded-md bg-slate-900 text-white flex items-center justify-center mx-auto mb-3 shadow-sm">
-            <Shield className="w-5 h-5" />
+            <Building2 className="w-5 h-5" />
           </div>
           <h1 className="text-base font-semibold tracking-tight text-slate-900">Initial Setup</h1>
           <p className="text-xs text-slate-500 mt-0.5">

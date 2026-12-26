@@ -156,11 +156,12 @@ async def test_security_headers_failed_login_audit_and_encrypted_backup(
     ).scalars().first()
     assert fail_audit is not None
 
-    # Encrypted backup download round-trips through decrypt_bytes()
+    # Encrypted backup download round-trips through decrypt_bytes() without exposing cipher tags in headers
     await _login(client, test_admin.email, "AdminPass123!")
     dl = await client.get("/api/v1/admin/backup/download")
     assert dl.status_code == 200
-    assert dl.headers.get("X-Backup-Encrypted") == "AES-256-GCM"
+    assert "x-backup-encrypted" not in {k.lower() for k in dl.headers.keys()}
+    assert "x-response-time-ms" not in {k.lower() for k in dl.headers.keys()}
     assert dl.content.startswith(BACKUP_MAGIC)
     assert dl.headers.get("Content-Disposition", "").endswith('.enc"')
     decrypted = decrypt_bytes(dl.content)
