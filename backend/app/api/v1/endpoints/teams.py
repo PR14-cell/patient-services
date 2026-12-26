@@ -32,6 +32,7 @@ async def list_teams(
 @router.post("", response_model=TeamRead, status_code=status.HTTP_201_CREATED, summary="Create Team")
 async def create_team(
     team_in: TeamCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("teams:manage")),
 ):
@@ -47,6 +48,17 @@ async def create_team(
         lead_user_id=team_in.lead_user_id,
     )
     db.add(new_team)
+    await db.flush()
+    await record_audit_event(
+        db=db,
+        action="TEAM_CREATED",
+        entity_type="Team",
+        entity_id=str(new_team.id),
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"name": new_team.name},
+    )
     await db.commit()
     await db.refresh(new_team)
     return new_team

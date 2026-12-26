@@ -1,11 +1,12 @@
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_client_ip, get_current_active_user
 from app.db.session import get_db
 from app.models.user import User
+from app.services.audit_service import record_audit_event
 
 router = APIRouter(prefix="/call-sources", tags=["User Call Sources"])
 
@@ -52,6 +53,7 @@ async def get_my_call_sources(
 @router.post("", response_model=CallSourcesResponse, status_code=status.HTTP_201_CREATED, summary="Add Personal Call Source")
 async def add_my_call_source(
     payload: CallSourceAddRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -67,12 +69,22 @@ async def add_my_call_source(
 
     updated = [*sources, label]
     current_user.custom_call_sources = updated
+    await record_audit_event(
+        db=db,
+        action="CALL_SOURCE_ADDED",
+        entity_type="CallSource",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"label": label},
+    )
     await db.commit()
     return CallSourcesResponse(sources=updated, defaults=DEFAULT_CALL_SOURCES, is_customized=True)
 
 
 @router.delete("", response_model=CallSourcesResponse, summary="Remove Personal Call Source")
 async def remove_my_call_source(
+    request: Request,
     label: str = Query(..., min_length=1, max_length=80),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
@@ -84,16 +96,34 @@ async def remove_my_call_source(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call source not found in your list.")
 
     current_user.custom_call_sources = updated
+    await record_audit_event(
+        db=db,
+        action="CALL_SOURCE_REMOVED",
+        entity_type="CallSource",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"label": label.strip()},
+    )
     await db.commit()
     return CallSourcesResponse(sources=updated, defaults=DEFAULT_CALL_SOURCES, is_customized=True)
 
 
 @router.post("/reset", response_model=CallSourcesResponse, summary="Reset Personal Call Sources to Defaults")
 async def reset_my_call_sources(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     current_user.custom_call_sources = None
+    await record_audit_event(
+        db=db,
+        action="CALL_SOURCES_RESET",
+        entity_type="CallSource",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+    )
     await db.commit()
     return CallSourcesResponse(
         sources=list(DEFAULT_CALL_SOURCES),

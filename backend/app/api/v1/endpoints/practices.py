@@ -32,6 +32,7 @@ async def list_practices(
 @router.post("", response_model=PracticeRead, status_code=status.HTTP_201_CREATED, summary="Create Practice")
 async def create_practice(
     practice_in: PracticeCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("practices:manage")),
 ):
@@ -55,6 +56,17 @@ async def create_practice(
         time_zone=practice_in.time_zone,
     )
     db.add(new_practice)
+    await db.flush()
+    await record_audit_event(
+        db=db,
+        action="PRACTICE_CREATED",
+        entity_type="Practice",
+        entity_id=str(new_practice.id),
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"name": new_practice.name, "practice_code": new_practice.practice_code},
+    )
     await db.commit()
     await db.refresh(new_practice)
     return new_practice

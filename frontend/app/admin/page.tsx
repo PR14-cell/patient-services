@@ -1294,28 +1294,32 @@ export default function AdminPage() {
                             <span className="font-medium">{log.user_name || "System"}</span>
                           </td>
                           <td className="py-2 px-3 font-mono text-[11px] text-slate-500">{log.ip_address || "—"}</td>
-                          <td className="py-2 px-3 text-[11px] text-slate-600 font-mono max-w-sm">
-                            {log.new_values ? (
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                {typeof log.new_values.patient_code === "string" && (
-                                  <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold text-[10px] shrink-0">
-                                    {log.new_values.patient_code}
-                                  </span>
-                                )}
-                                <span
-                                  className="truncate max-w-[260px]"
-                                  title={JSON.stringify(log.new_values)}
-                                >
-                                  {JSON.stringify(
-                                    Object.fromEntries(
-                                      Object.entries(log.new_values).filter(
-                                        ([k]) => k !== "patient_id" && k !== "patient_code"
-                                      )
-                                    )
+                          <td className="py-2 px-3 text-[11px] text-slate-600 align-top">
+                            {log.new_values && Object.keys(log.new_values).length > 0 ? (() => {
+                              const entries = Object.entries(log.new_values).filter(
+                                ([k, v]) => k !== "patient_id" && k !== "patient_code" && v !== null && v !== undefined && v !== ""
+                              );
+                              const code = typeof log.new_values.patient_code === "string" ? log.new_values.patient_code : null;
+                              if (!code && entries.length === 0) return "—";
+                              return (
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {code && (
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono font-semibold text-[10px] shrink-0">
+                                      {code}
+                                    </span>
                                   )}
-                                </span>
-                              </div>
-                            ) : (
+                                  {entries.map(([k, v]) => (
+                                    <span
+                                      key={k}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-mono break-all"
+                                    >
+                                      <span className="text-slate-500">{k}:</span>
+                                      <span>{typeof v === "object" ? JSON.stringify(v) : String(v)}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            })() : (
                               "—"
                             )}
                           </td>

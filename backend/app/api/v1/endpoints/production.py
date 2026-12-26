@@ -318,6 +318,7 @@ async def list_production_targets(
 @router.post("/targets", response_model=ProductionTargetRead, status_code=status.HTTP_201_CREATED, summary="Set Target")
 async def create_production_target(
     target_in: ProductionTargetCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("production:targets:manage")),
 ):
@@ -333,6 +334,22 @@ async def create_production_target(
         created_by_id=current_user.id,
     )
     db.add(target)
+    await db.flush()
+    await record_audit_event(
+        db=db,
+        action="PRODUCTION_TARGET_SET",
+        entity_type="ProductionTarget",
+        entity_id=str(target.id),
+        user_id=current_user.id,
+        target_user_id=target.user_id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={
+            "target_type": target.target_type,
+            "target_value": target.target_value,
+            "effective_from": str(target.effective_from),
+        },
+    )
     await db.commit()
     await db.refresh(target)
     return target

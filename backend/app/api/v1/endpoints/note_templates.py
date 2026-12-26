@@ -103,10 +103,19 @@ async def list_note_templates(
 
 @router.post("/reset-defaults", summary="Restore Hidden Default Note Templates for Current User")
 async def reset_my_note_template_defaults(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     current_user.hidden_note_template_ids = None
+    await record_audit_event(
+        db=db,
+        action="NOTE_TEMPLATES_RESET",
+        entity_type="NoteTemplate",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+    )
     await db.commit()
     return {"status": "success", "message": "Default note templates restored for your login."}
 
@@ -114,6 +123,7 @@ async def reset_my_note_template_defaults(
 @router.post("/{id}/hide", summary="Hide a Global Default Template for Current User Only")
 async def hide_global_note_template(
     id: uuid.UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -124,6 +134,16 @@ async def hide_global_note_template(
     hidden = _hidden_ids(current_user)
     hidden.add(str(tpl.id))
     current_user.hidden_note_template_ids = sorted(hidden)
+    await record_audit_event(
+        db=db,
+        action="NOTE_TEMPLATE_HIDDEN",
+        entity_type="NoteTemplate",
+        entity_id=str(tpl.id),
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"title": tpl.title},
+    )
     await db.commit()
     return {"status": "success", "message": "Template removed from your list."}
 

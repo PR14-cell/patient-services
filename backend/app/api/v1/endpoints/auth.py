@@ -229,6 +229,16 @@ async def lock_workstation(
     if user_session:
         user_session.is_locked = True
         user_session.locked_at = now
+        await record_audit_event(
+            db=db,
+            action="WORKSTATION_LOCKED",
+            entity_type="User",
+            entity_id=str(current_user.id),
+            user_id=current_user.id,
+            target_user_id=current_user.id,
+            ip_address=get_client_ip(request),
+            request_id=getattr(request.state, "request_id", None),
+        )
         await db.commit()
     return {"status": "locked", "message": "Workstation locked successfully."}
 
@@ -260,6 +270,16 @@ async def unlock_workstation(
         user_session.is_locked = False
         user_session.locked_at = None
         user_session.last_activity_at = now
+        await record_audit_event(
+            db=db,
+            action="WORKSTATION_UNLOCKED",
+            entity_type="User",
+            entity_id=str(current_user.id),
+            user_id=current_user.id,
+            target_user_id=current_user.id,
+            ip_address=ip,
+            request_id=getattr(request.state, "request_id", None),
+        )
         await db.commit()
 
     return UnlockResponse()
@@ -282,6 +302,16 @@ async def logout(
         if user_session:
             user_session.revoked_at = datetime.now(timezone.utc)
             user_session.revocation_reason = "User initiated logout"
+            await record_audit_event(
+                db=db,
+                action="USER_LOGOUT",
+                entity_type="User",
+                entity_id=str(user_session.user_id),
+                user_id=user_session.user_id,
+                target_user_id=user_session.user_id,
+                ip_address=get_client_ip(request),
+                request_id=getattr(request.state, "request_id", None),
+            )
             await db.commit()
 
     clear_auth_cookies(response)
@@ -320,6 +350,16 @@ async def change_password(
     if current_session:
         revoke_stmt = revoke_stmt.where(UserSession.id != current_session.id)
     await db.execute(revoke_stmt.values(revoked_at=now, revocation_reason="Password changed by user"))
+    await record_audit_event(
+        db=db,
+        action="PASSWORD_CHANGED",
+        entity_type="User",
+        entity_id=str(current_user.id),
+        user_id=current_user.id,
+        target_user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+    )
     await db.commit()
     return {"status": "success", "message": "Password updated successfully."}
 
