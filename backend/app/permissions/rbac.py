@@ -26,6 +26,9 @@ def require_permission(required_perm: str) -> Callable:
         current_user: User = Depends(get_current_active_user),
         db: AsyncSession = Depends(get_db),
     ) -> User:
+        user_roles = {r.name.lower() for r in current_user.roles}
+        if "admin" in user_roles:
+            return current_user
         user_perms = get_user_permissions(current_user)
         if required_perm not in user_perms:
             logger.warning(

@@ -1,6 +1,7 @@
 import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.organization import Organization
 from app.models.practice import Practice
@@ -88,7 +89,7 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
 
     # 2. Seed Roles
     for role_name, role_desc, is_system, role_perms in DEFAULT_ROLES:
-        stmt = select(Role).where(Role.name == role_name)
+        stmt = select(Role).options(selectinload(Role.permissions)).where(Role.name == role_name)
         existing_role = (await db.execute(stmt)).scalar_one_or_none()
 
         perm_objs = (

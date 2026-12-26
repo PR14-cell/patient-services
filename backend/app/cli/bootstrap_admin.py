@@ -87,7 +87,7 @@ async def bootstrap_admin(email: str, full_name: str, password: str) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description="Bootstrap initial System Administrator account.")
-    parser.add_argument("--email", default=os.getenv("INITIAL_ADMIN_EMAIL", "admin@thebillingtree.example"), help="Admin email")
+    parser.add_argument("--email", default=os.getenv("INITIAL_ADMIN_EMAIL", "admin@operationshub.com"), help="Admin email")
     parser.add_argument("--name", default=os.getenv("INITIAL_ADMIN_NAME", "System Administrator"), help="Admin name")
     parser.add_argument("--password", default=os.getenv("INITIAL_ADMIN_PASSWORD", "AdminPassword123!"), help="Admin password")
     args = parser.parse_args()
