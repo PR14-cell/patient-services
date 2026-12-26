@@ -41,6 +41,7 @@ async def export_interaction_history(
     team_id: Optional[uuid.UUID] = Query(None),
     call_direction: Optional[str] = Query(None),
     call_outcome: Optional[str] = Query(None),
+    attempt_number: Optional[int] = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -73,6 +74,8 @@ async def export_interaction_history(
         stmt = stmt.where(PatientInteraction.call_direction == call_direction)
     if call_outcome:
         stmt = stmt.where(PatientInteraction.call_outcome == call_outcome)
+    if attempt_number is not None:
+        stmt = stmt.where(PatientInteraction.attempt_number == attempt_number)
 
     interactions = (await db.execute(stmt.limit(MAX_EXPORT_ROWS + 1))).scalars().all()
     if len(interactions) > MAX_EXPORT_ROWS:
@@ -111,6 +114,7 @@ async def export_daily_production(
     employee_id: Optional[uuid.UUID] = Query(None),
     practice_id: Optional[uuid.UUID] = Query(None),
     team_id: Optional[uuid.UUID] = Query(None),
+    attempt_number: Optional[int] = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -140,6 +144,10 @@ async def export_daily_production(
         stmt = stmt.where(ProductionLedger.practice_id == practice_id)
     if team_id and can_export_all:
         stmt = stmt.join(User, ProductionLedger.credited_employee_id == User.id).where(User.team_id == team_id)
+    if attempt_number is not None:
+        stmt = stmt.join(PatientInteraction, ProductionLedger.interaction_id == PatientInteraction.id).where(
+            PatientInteraction.attempt_number == attempt_number
+        )
 
     ledgers = (await db.execute(stmt.limit(MAX_EXPORT_ROWS + 1))).scalars().all()
     if len(ledgers) > MAX_EXPORT_ROWS:
@@ -178,6 +186,7 @@ async def export_interaction_history_csv(
     team_id: Optional[uuid.UUID] = Query(None),
     call_direction: Optional[str] = Query(None),
     call_outcome: Optional[str] = Query(None),
+    attempt_number: Optional[int] = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -208,6 +217,8 @@ async def export_interaction_history_csv(
         stmt = stmt.where(PatientInteraction.call_direction == call_direction)
     if call_outcome:
         stmt = stmt.where(PatientInteraction.call_outcome == call_outcome)
+    if attempt_number is not None:
+        stmt = stmt.where(PatientInteraction.attempt_number == attempt_number)
 
     interactions = (await db.execute(stmt.limit(MAX_EXPORT_ROWS))).scalars().all()
     buf = io.StringIO()
@@ -264,6 +275,7 @@ async def export_daily_production_csv(
     employee_id: Optional[uuid.UUID] = Query(None),
     practice_id: Optional[uuid.UUID] = Query(None),
     team_id: Optional[uuid.UUID] = Query(None),
+    attempt_number: Optional[int] = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -291,11 +303,15 @@ async def export_daily_production_csv(
         stmt = stmt.where(ProductionLedger.practice_id == practice_id)
     if team_id and can_export_all:
         stmt = stmt.join(User, ProductionLedger.credited_employee_id == User.id).where(User.team_id == team_id)
+    if attempt_number is not None:
+        stmt = stmt.join(PatientInteraction, ProductionLedger.interaction_id == PatientInteraction.id).where(
+            PatientInteraction.attempt_number == attempt_number
+        )
 
     ledgers = (await db.execute(stmt.limit(MAX_EXPORT_ROWS))).scalars().all()
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["Work Date", "Employee", "Patient Name", "Account Number", "Outcome", "Credit", "Notes"])
+    writer.writerow(["Work Date", "Employee", "Patient Name", "Account Number", "Outcome", "Attempt", "Credit", "Notes"])
     for item in ledgers:
         p = item.patient
         e = item.credited_employee
@@ -307,6 +323,7 @@ async def export_daily_production_csv(
             sanitize_for_spreadsheet(p.full_name if p else "Unknown"),
             sanitize_for_spreadsheet(acc),
             inter.call_outcome if inter else "",
+            inter.attempt_number if inter else "",
             float(item.credit_value),
             sanitize_for_spreadsheet(inter.notes if inter else ""),
         ])

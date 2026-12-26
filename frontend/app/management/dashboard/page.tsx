@@ -5,6 +5,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
 import { useOrganization } from "@/features/organization/OrganizationContext";
+import { useInteractionModal } from "@/components/interactions/InteractionModalContext";
 import { DateRangePresets } from "@/components/ui/DateRangePresets";
 import { showToast } from "@/lib/toast";
 import {
@@ -76,8 +77,9 @@ interface InteractionDetail {
   credit_reason?: string;
 }
 
-export default function ManagementDashboardPage() {
+function ManagementDashboardContent() {
   const { organizationName, currentWorkDate } = useOrganization();
+  const { openInteractionModal } = useInteractionModal();
 
   const [data, setData] = useState<ManagerData | null>(null);
   const [startDate, setStartDate] = useState<string>(currentWorkDate);
@@ -191,8 +193,7 @@ export default function ManagementDashboardPage() {
   });
 
   return (
-    <ProtectedRoute requiredRole="manager">
-      <AppShell>
+    <>
         <div className="space-y-5 max-w-7xl mx-auto">
           {/* Header Controls */}
           <div className="flex flex-col gap-3 bg-white p-4 rounded-md border border-slate-200 shadow-xs">
@@ -457,7 +458,23 @@ export default function ManagementDashboardPage() {
                             Credit: {item.credit_value}
                           </span>
                           <span className="text-xs font-semibold text-slate-900">
-                            {item.patient_name ? `${item.patient_name} • ` : ""}Attempt #{item.attempt_number} • {item.call_direction}
+                            {item.patient_name ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDrilldownEmployee(null);
+                                  openInteractionModal({
+                                    patientId: item.patient_id,
+                                    onSuccess: loadManagementData,
+                                  });
+                                }}
+                                title="Open patient"
+                                className="hover:text-blue-600 hover:underline cursor-pointer"
+                              >
+                                {item.patient_name}
+                              </button>
+                            ) : null}
+                            {item.patient_name ? " • " : ""}Attempt #{item.attempt_number} • {item.call_direction}
                           </span>
                         </div>
                         <span className="text-[10px] font-mono text-slate-400 tabular-nums">
@@ -554,6 +571,15 @@ export default function ManagementDashboardPage() {
             </div>
           </div>
         )}
+    </>
+  );
+}
+
+export default function ManagementDashboardPage() {
+  return (
+    <ProtectedRoute requiredRole="manager">
+      <AppShell>
+        <ManagementDashboardContent />
       </AppShell>
     </ProtectedRoute>
   );

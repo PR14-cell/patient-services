@@ -168,6 +168,7 @@ def generate_daily_production_excel(
         "Account Number",
         "Credited Interaction ID",
         "Call Outcome",
+        "Call Attempt",
         "Production Credit",
         "Notes",
     ]
@@ -186,6 +187,7 @@ def generate_daily_production_excel(
             sanitize_for_spreadsheet(account_out),
             str(item.interaction_id),
             interaction.call_outcome if interaction else "",
+            interaction.attempt_number if interaction else "",
             float(item.credit_value),
             sanitize_for_spreadsheet(interaction.notes if interaction else ""),
         ]

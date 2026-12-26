@@ -439,9 +439,19 @@ function EmployeeDashboardContent() {
                           ) : (
                             <PhoneIncoming className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                           )}
-                          <span className="text-xs font-semibold text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openInteractionModal({
+                                patientId: item.patient_id,
+                                onSuccess: loadDashboardData,
+                              })
+                            }
+                            title="Open patient"
+                            className="text-xs font-semibold text-slate-900 hover:text-blue-600 hover:underline cursor-pointer text-left"
+                          >
                             {item.patient_name || "Patient Record"}
-                          </span>
+                          </button>
                           <span className="text-[10px] text-slate-400 font-mono">
                             Attempt #{item.attempt_number}
                           </span>

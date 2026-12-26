@@ -34,6 +34,7 @@ export default function ReportsPage() {
   const [endDate, setEndDate] = useState(currentWorkDate);
   const [selectedPracticeId, setSelectedPracticeId] = useState("");
   const [selectedTeamId, setSelectedTeamId] = useState("");
+  const [selectedAttempt, setSelectedAttempt] = useState("");
   const [practices, setPractices] = useState<Practice[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [exportingKey, setExportingKey] = useState<string | null>(null);
@@ -65,6 +66,7 @@ export default function ReportsPage() {
       if (endDate) params.append("end_date", endDate);
       if (selectedPracticeId) params.append("practice_id", selectedPracticeId);
       if (selectedTeamId) params.append("team_id", selectedTeamId);
+      if (selectedAttempt) params.append("attempt_number", selectedAttempt);
 
       const base = type === "interactions"
         ? "/reports/export/interactions"
@@ -143,7 +145,7 @@ export default function ReportsPage() {
               />
             </div>
 
-            <div className={`grid grid-cols-1 sm:grid-cols-2 ${canExportAll ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
+            <div className={`grid grid-cols-1 sm:grid-cols-2 ${canExportAll ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-3`}>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Start work date
@@ -183,6 +185,24 @@ export default function ReportsPage() {
                       {p.name} ({p.practice_code}){p.is_active === false ? " [Inactive]" : ""}
                     </option>
                   ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Call attempt
+                </label>
+                <select
+                  value={selectedAttempt}
+                  onChange={(e) => setSelectedAttempt(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 bg-white"
+                >
+                  <option value="">All attempts</option>
+                  <option value="1">Attempt #1</option>
+                  <option value="2">Attempt #2</option>
+                  <option value="3">Attempt #3</option>
+                  <option value="4">Attempt #4</option>
+                  <option value="5">Attempt #5</option>
                 </select>
               </div>
 

@@ -71,13 +71,20 @@ async def test_excel_exports(client: AsyncClient, test_admin: User, test_employe
     ws_prod = wb_prod.active
     headers_prod = [cell for cell in ws_prod.iter_rows(min_row=1, max_row=1, values_only=True)][0]
     assert "Notes" in headers_prod
+    assert "Call Attempt" in headers_prod
     data_rows_prod = [row for row in ws_prod.iter_rows(min_row=2, values_only=True)]
     # Exactly 1 qualifying patient-day credit for this patient
     matching_prod = [r for r in data_rows_prod if r[2] == "Export Test Patient"]
     assert len(matching_prod) == 1
     assert matching_prod[0][3] == "ACC-EXP-01"
-    assert matching_prod[0][6] == 1.0  # Credit value = 1.00
-    assert matching_prod[0][7] == "First touchpoint"
+    assert matching_prod[0][6] == 1  # Attempt #1
+    assert matching_prod[0][7] == 1.0  # Credit value = 1.00
+    assert matching_prod[0][8] == "First touchpoint"
+
+    # Attempt filter works on interactions export (attempt #2 excludes attempt #1)
+    res_att2 = await client.get("/api/v1/reports/export/interactions/csv?attempt_number=2")
+    assert res_att2.status_code == 200
+    assert "Second same-day touchpoint" not in res_att2.text  # incoming is always attempt #1
 
     # CSV exports also include decrypted account number (for authorized exporter) and Notes
     res_hist_csv = await client.get("/api/v1/reports/export/interactions/csv")
