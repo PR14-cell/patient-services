@@ -132,7 +132,13 @@ def decrypt_field_versioned(stored_value: Optional[str]) -> Optional[str]:
         return stored_value
     if not stored_value.startswith(ENC_PREFIX):
         return stored_value
-    return decrypt_field(stored_value)
+    try:
+        return decrypt_field(stored_value)
+    except Exception:
+        # Avoid taking down list/search endpoints if a row was encrypted with a rotated/mismatched key
+        import logging
+        logging.getLogger(__name__).warning("Failed to decrypt stored field value; check ENCRYPTION_KEY_SECRET.")
+        return "[Unable to decrypt]"
 
 
 def encrypt_bytes(data: bytes) -> bytes:

@@ -646,93 +646,93 @@ export default function AdminPage() {
           <div className="flex items-center gap-1 border-b border-slate-200 text-xs overflow-x-auto">
             <button
               onClick={() => setActiveTab("organization")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition ${
+              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "organization"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
               }`}
             >
-              <Building2 className="w-3.5 h-3.5" />
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
               <span>Branding</span>
             </button>
             <button
               onClick={() => setActiveTab("practices")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition ${
+              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "practices"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
               }`}
             >
-              <Building2 className="w-3.5 h-3.5" />
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
               <span>Practices ({practices.length})</span>
             </button>
             <button
               onClick={() => setActiveTab("teams")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition ${
+              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "teams"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
               }`}
             >
-              <Users2 className="w-3.5 h-3.5" />
+              <Users2 className="w-3.5 h-3.5 shrink-0" />
               <span>Teams ({teams.length})</span>
             </button>
             <button
               onClick={() => setActiveTab("users")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition ${
+              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "users"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
               }`}
             >
-              <UserCheck className="w-3.5 h-3.5" />
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
               <span>Users ({users.length})</span>
             </button>
             <button
               onClick={() => setActiveTab("targets")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition ${
+              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "targets"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
               }`}
             >
-              <Target className="w-3.5 h-3.5" />
+              <Target className="w-3.5 h-3.5 shrink-0" />
               <span>Targets ({targets.length})</span>
             </button>
             <button
               onClick={() => setActiveTab("templates")}
-              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap ${
+              className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                 activeTab === "templates"
                   ? "border-blue-600 text-blue-600 font-semibold"
                   : "border-transparent text-slate-500 hover:text-slate-900"
               }`}
             >
-              <FileText className="w-3.5 h-3.5" />
+              <FileText className="w-3.5 h-3.5 shrink-0" />
               <span>Note Templates</span>
             </button>
             {canReadAudit && (
               <button
                 onClick={() => setActiveTab("audit")}
-                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                   activeTab === "audit"
                     ? "border-blue-600 text-blue-600 font-semibold"
                     : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
-                <ShieldAlert className="w-3.5 h-3.5" />
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                 <span>Audit Logs</span>
               </button>
             )}
             {isAdmin && (
               <button
                 onClick={() => setActiveTab("backup")}
-                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-3 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
                   activeTab === "backup"
                     ? "border-blue-600 text-blue-600 font-semibold"
                     : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
-                <Database className="w-3.5 h-3.5" />
+                <Database className="w-3.5 h-3.5 shrink-0" />
                 <span>Database Backup</span>
               </button>
             )}

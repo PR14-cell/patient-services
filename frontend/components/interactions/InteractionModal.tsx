@@ -552,11 +552,11 @@ export function InteractionModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
-      <div className="w-full max-w-2xl bg-white rounded-lg shadow-xl border border-slate-200 overflow-hidden my-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white rounded-lg shadow-xl border border-slate-200 overflow-hidden">
         
         {/* Modal Header */}
-        <div className="bg-slate-900 px-5 py-3.5 flex items-center justify-between text-white border-b border-slate-800">
+        <div className="shrink-0 bg-slate-900 px-5 py-3.5 flex items-center justify-between text-white border-b border-slate-800">
           <div className="flex items-center gap-2.5">
             <div className="w-7 h-7 rounded-md bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-200">
               <PhoneCall className="w-3.5 h-3.5" />
@@ -582,7 +582,7 @@ export function InteractionModal({
 
         {/* STEP 1: FIND PATIENT */}
         {step === "lookup" && (
-          <div className="p-5 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
             <p className="text-xs text-slate-600">
               Search by name, account number, or phone number.
             </p>
@@ -743,7 +743,8 @@ export function InteractionModal({
 
         {/* STEP 2: CREATE PATIENT FORM */}
         {step === "create_patient" && (
-          <form onSubmit={handleCreatePatient} className="p-5 space-y-3.5">
+          <form onSubmit={handleCreatePatient} className="flex-1 min-h-0 flex flex-col">
+            <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3.5">
             {patientCreateError && (
               <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
@@ -885,8 +886,9 @@ export function InteractionModal({
                 />
               </div>
             </div>
+            </div>
 
-            <div className="pt-3 flex items-center justify-between border-t border-slate-200">
+            <div className="shrink-0 px-5 py-3 bg-slate-50 flex items-center justify-between border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setStep("lookup")}
@@ -907,7 +909,8 @@ export function InteractionModal({
 
         {/* STEP 3: INTERACTION ENTRY FORM */}
         {step === "interaction" && selectedPatient && (
-          <form onSubmit={handleSubmitInteraction} className="p-5 space-y-3.5">
+          <form onSubmit={handleSubmitInteraction} className="flex-1 min-h-0 flex flex-col">
+            <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3.5">
             {/* Selected Patient Banner */}
             <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-md flex items-center justify-between text-xs">
               <div>
@@ -1245,8 +1248,9 @@ export function InteractionModal({
                 />
               </div>
             </div>
+            </div>
 
-            <div className="pt-3 flex items-center justify-between border-t border-slate-200">
+            <div className="shrink-0 px-5 py-3 bg-slate-50 flex items-center justify-between border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setStep("lookup")}

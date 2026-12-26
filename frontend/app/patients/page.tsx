@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
@@ -69,6 +69,8 @@ function PatientsContent() {
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   // Selected patient for detail drawer
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
@@ -86,22 +88,30 @@ function PatientsContent() {
   const [importModalOpen, setImportModalOpen] = useState(false);
 
   const loadPatients = useCallback(async (query: string = "", pageOffset: number = 0) => {
+    const seq = ++requestSeqRef.current;
     setIsLoading(true);
+    setLoadError(null);
     try {
       const params = new URLSearchParams();
       if (query) params.append("q", query);
       params.append("limit", String(PAGE_SIZE));
       params.append("offset", String(pageOffset));
       const data = await apiClient.get<Patient[]>(`/patients?${params.toString()}`);
-      const list = data || [];
+      if (seq !== requestSeqRef.current) return;
+      const list = Array.isArray(data) ? data : [];
       setPatients(list);
       setHasMore(list.length === PAGE_SIZE);
     } catch (err: any) {
-      showToast(err?.message || "Failed to load patients", "error");
+      if (seq !== requestSeqRef.current) return;
+      const msg = err?.message || "Failed to load patients";
+      setLoadError(msg);
+      showToast(msg, "error");
       setPatients([]);
       setHasMore(false);
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -263,6 +273,19 @@ function PatientsContent() {
                 <tr>
                   <td colSpan={7} className="py-10 text-center text-slate-400">
                     Loading patients...
+                  </td>
+                </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-red-600 space-y-2">
+                    <div className="font-medium">{loadError}</div>
+                    <button
+                      type="button"
+                      onClick={() => loadPatients(searchTerm, offset)}
+                      className="px-3 py-1 bg-white border border-red-200 hover:bg-red-50 text-red-700 rounded-md text-xs font-medium cursor-pointer"
+                    >
+                      Retry
+                    </button>
                   </td>
                 </tr>
               ) : patients.length === 0 ? (
