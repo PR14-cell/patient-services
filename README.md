@@ -78,9 +78,9 @@ Patient Services Operations Hub is a healthcare operations and daily production 
    ```
 4. **Update later:**
    ```bash
-   git pull origin master && docker compose up -d --build
+   docker compose pull && docker compose up -d
    ```
-   (Or trigger a redeploy in Dockge/Portainer.)
+   (Or click **Update** in Dockge/Portainer—`docker-compose.yml` uses `pull_policy: always` with the pre-built GHCR images.)
 
 ### URLs & Default Ports
 
