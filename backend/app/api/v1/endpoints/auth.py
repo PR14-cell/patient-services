@@ -5,6 +5,7 @@ import secrets
 import uuid
 from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, EmailStr
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -21,15 +22,20 @@ from app.api.deps import (
 from app.core.config import settings
 from app.core.security import (
     generate_backup_codes,
+    generate_numeric_otp,
     generate_session_token,
+    hash_otp,
     hash_password,
     hash_session_token,
     validate_password_strength,
     verify_backup_code,
+    verify_otp,
     verify_password,
 )
 from app.db.session import get_db
+from app.models.otp import LoginOTPChallenge
 from app.models.rbac import Role
+from app.models.smtp_settings import EmailVerificationToken
 from app.models.user import (
     BackupCode,
     PasswordResetToken,
@@ -43,9 +49,7 @@ from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
     LoginResponse,
-    MFAEnrollResponse,
-    MFARecoveryRequest,
-    MFAVerifyEnrollmentRequest,
+    OTPVerifyRequest,
     ResetPasswordWithBackupCodeRequest,
     ResetPasswordWithTokenRequest,
     UnlockRequest,
@@ -53,8 +57,17 @@ from app.schemas.auth import (
 )
 from app.schemas.user import UserRead
 from app.services.audit_service import record_audit_event
+from app.services.email_service import (
+    get_effective_smtp_config,
+    is_smtp_ready,
+    send_email_verification_email,
+    send_notification_email,
+    send_otp_email,
+    send_password_reset_email,
+)
 from app.services.rate_limit_service import (
     check_login_rate_limit,
+    check_otp_rate_limit,
     record_login_attempt,
 )
 
@@ -87,6 +100,122 @@ async def auth_setup_status(db: AsyncSession = Depends(get_db)):
     admin_query = select(func.count(User.id)).join(User.roles).where(Role.name == "admin")
     admin_count = (await db.execute(admin_query)).scalar() or 0
     return {"installed": admin_count > 0, "is_setup_complete": admin_count > 0, "needs_setup": admin_count == 0}
+
+
+@router.get("/email-features", summary="Public Email Auth Feature Flags")
+async def get_email_features(db: AsyncSession = Depends(get_db)):
+    cfg = await get_effective_smtp_config(db)
+    ready = is_smtp_ready(cfg)
+    return {
+        "email_enabled": ready,
+        "login_otp_enabled": ready and cfg.enable_login_otp,
+        "password_reset_email_enabled": ready and cfg.enable_password_reset_email,
+        "email_verification_enabled": ready and cfg.enable_email_verification,
+    }
+
+
+def _resolve_base_url(request: Request, configured_base_url: str) -> str:
+    if configured_base_url:
+        return configured_base_url.rstrip("/")
+    origin = request.headers.get("Origin")
+    if origin and (origin.startswith("http://") or origin.startswith("https://")):
+        return origin.rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
+async def _issue_session_and_cookies(
+    db: AsyncSession,
+    user: User,
+    request: Request,
+    response: Response,
+    ip: str,
+    req_id: Optional[str],
+    auth_method: str = "password",
+) -> LoginResponse:
+    raw_session_token = generate_session_token()
+    session_hash = hash_session_token(raw_session_token)
+    now = datetime.now(timezone.utc)
+    expiry = now + timedelta(hours=8)
+    csrf_token = secrets.token_urlsafe(32)
+
+    user_session = UserSession(
+        user_id=user.id,
+        session_token_hash=session_hash,
+        created_at=now,
+        last_activity_at=now,
+        expires_at=expiry,
+        is_locked=False,
+        ip_address=ip,
+        user_agent=request.headers.get("user-agent"),
+    )
+    db.add(user_session)
+    user.last_login_at = now
+    await db.flush()
+
+    set_auth_cookies(response, raw_session_token, csrf_token)
+
+    await record_audit_event(
+        db=db,
+        action="USER_LOGIN_SUCCESS",
+        entity_type="User",
+        entity_id=str(user.id),
+        user_id=user.id,
+        target_user_id=user.id,
+        ip_address=ip,
+        request_id=req_id,
+        new_values={"method": auth_method} if auth_method != "password" else None,
+    )
+    await db.commit()
+
+    return LoginResponse(
+        status="authenticated",
+        must_change_password=user.must_change_password,
+        message="Login successful.",
+        user=_build_user_dict(user),
+    )
+
+
+async def _create_and_send_otp(
+    db: AsyncSession,
+    user: User,
+    ip: str,
+) -> None:
+    allowed, retry_after = await check_otp_rate_limit(db, user.id, max_requests=5, window_minutes=15)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many verification code requests. Please try again in {retry_after} seconds.",
+        )
+
+    now = datetime.now(timezone.utc)
+    # Invalidate previous unused OTP challenges for this user
+    await db.execute(
+        update(LoginOTPChallenge)
+        .where(LoginOTPChallenge.user_id == user.id, LoginOTPChallenge.is_used.is_(False))
+        .values(is_used=True, used_at=now)
+    )
+
+    otp_code = generate_numeric_otp(6)
+    challenge = LoginOTPChallenge(
+        user_id=user.id,
+        otp_hash=hash_otp(otp_code),
+        expires_at=now + timedelta(minutes=10),
+        is_used=False,
+        attempt_count=0,
+        ip_address=ip,
+        created_at=now,
+    )
+    db.add(challenge)
+    await db.commit()
+
+    try:
+        await send_otp_email(db, user.email, user.full_name, otp_code)
+    except Exception as exc:
+        logger.error("Failed to send login OTP email: %s", exc.__class__.__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not send verification code email. Contact an administrator to check SMTP settings.",
+        )
 
 
 @router.post("/login", response_model=LoginResponse, summary="User Login")
@@ -162,50 +291,268 @@ async def login(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated. Contact management.")
 
-    # Successful login
+    # If Gmail/SMTP login OTP is enabled, issue a 6-digit email challenge before creating a session
+    smtp_cfg = await get_effective_smtp_config(db)
+    if is_smtp_ready(smtp_cfg) and smtp_cfg.enable_login_otp:
+        await _create_and_send_otp(db, user, ip)
+        return LoginResponse(
+            status="otp_required",
+            requires_otp=True,
+            message="A 6-digit verification code has been sent to your email.",
+        )
+
+    # Successful password-only login
     await record_login_attempt(db, login_in.email, ip, is_successful=True)
+    return await _issue_session_and_cookies(db, user, request, response, ip, req_id, auth_method="password")
 
-    # Establish stateful session
-    raw_session_token = generate_session_token()
-    session_hash = hash_session_token(raw_session_token)
+
+@router.post("/otp/verify", response_model=LoginResponse, summary="Verify Email Login OTP")
+async def verify_login_otp(
+    otp_in: OTPVerifyRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = get_client_ip(request)
+    req_id = getattr(request.state, "request_id", None)
+    clean_email = otp_in.email.lower().strip()
+
+    is_allowed, retry_after = await check_login_rate_limit(db, f"otp:{clean_email}", ip)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed verification attempts. Try again in {retry_after} seconds.",
+        )
+
+    user = (
+        await db.execute(
+            select(User)
+            .options(selectinload(User.roles).selectinload(Role.permissions), selectinload(User.team))
+            .where(User.email == clean_email)
+        )
+    ).scalar_one_or_none()
+    if not user or not user.is_active or user.deactivated_at is not None:
+        await record_login_attempt(db, f"otp:{clean_email}", ip, is_successful=False, failure_reason="Invalid OTP user")
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired verification code.")
+
+    challenge = (
+        await db.execute(
+            select(LoginOTPChallenge)
+            .where(
+                LoginOTPChallenge.user_id == user.id,
+                LoginOTPChallenge.is_used.is_(False),
+            )
+            .order_by(LoginOTPChallenge.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
     now = datetime.now(timezone.utc)
-    expiry = now + timedelta(hours=8)
-    csrf_token = secrets.token_urlsafe(32)
+    if not challenge or (ensure_utc(challenge.expires_at) or now) <= now or challenge.attempt_count >= 5:
+        await record_login_attempt(db, f"otp:{clean_email}", ip, is_successful=False, failure_reason="Expired or locked OTP")
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Verification code expired or invalid. Please sign in again.")
 
-    user_session = UserSession(
-        user_id=user.id,
-        session_token_hash=session_hash,
-        created_at=now,
-        last_activity_at=now,
-        expires_at=expiry,
-        is_locked=False,
-        ip_address=ip,
-        user_agent=request.headers.get("user-agent"),
-    )
-    db.add(user_session)
-    user.last_login_at = now
-    await db.flush()
+    if not verify_otp(otp_in.otp_code.strip(), challenge.otp_hash):
+        challenge.attempt_count += 1
+        if challenge.attempt_count >= 5:
+            challenge.is_used = True
+            challenge.used_at = now
+        await record_login_attempt(db, f"otp:{clean_email}", ip, is_successful=False, failure_reason="Invalid OTP code")
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect verification code.")
 
-    set_auth_cookies(response, raw_session_token, csrf_token)
+    challenge.is_used = True
+    challenge.used_at = now
+    await record_login_attempt(db, clean_email, ip, is_successful=True)
+    await record_login_attempt(db, f"otp:{clean_email}", ip, is_successful=True)
+    return await _issue_session_and_cookies(db, user, request, response, ip, req_id, auth_method="email_otp")
 
+
+@router.post("/otp/resend", summary="Resend Email Login OTP")
+async def resend_login_otp(
+    login_in: LoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = get_client_ip(request)
+    is_allowed, retry_after = await check_login_rate_limit(db, login_in.email, ip)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many attempts. Please try again in {retry_after} seconds.",
+        )
+
+    user = (
+        await db.execute(select(User).where(User.email == login_in.email.lower().strip()))
+    ).scalar_one_or_none()
+    if not user or not verify_password(login_in.password, user.password_hash) or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+
+    smtp_cfg = await get_effective_smtp_config(db)
+    if not (is_smtp_ready(smtp_cfg) and smtp_cfg.enable_login_otp):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email OTP is not enabled.")
+
+    await _create_and_send_otp(db, user, ip)
+    return {"status": "sent", "message": "A new verification code has been sent to your email."}
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class VerifyEmailTokenRequest(BaseModel):
+    token: str
+
+
+@router.post("/forgot-password", summary="Request Password Reset Link via Email")
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = get_client_ip(request)
+    clean_email = payload.email.lower().strip()
+    generic_msg = {"status": "ok", "message": "If an active account exists for that email, a reset link has been sent."}
+
+    is_allowed, retry_after = await check_login_rate_limit(db, f"forgot:{clean_email}", ip)
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many requests. Please try again in {retry_after} seconds.",
+        )
+
+    smtp_cfg = await get_effective_smtp_config(db)
+    if not (is_smtp_ready(smtp_cfg) and smtp_cfg.enable_password_reset_email):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email password reset is not enabled. Use a backup recovery code or contact an administrator.",
+        )
+
+    user = (await db.execute(select(User).where(User.email == clean_email))).scalar_one_or_none()
+    await record_login_attempt(db, f"forgot:{clean_email}", ip, is_successful=False, failure_reason="forgot_password_request")
+
+    if user and user.is_active and user.deactivated_at is None:
+        now = datetime.now(timezone.utc)
+        raw_token = secrets.token_urlsafe(32)
+        await db.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+            .values(used_at=now)
+        )
+        db.add(
+            PasswordResetToken(
+                user_id=user.id,
+                token_hash=hash_session_token(raw_token),
+                expires_at=now + timedelta(hours=1),
+                created_at=now,
+            )
+        )
+        await record_audit_event(
+            db=db,
+            action="PASSWORD_RESET_EMAIL_REQUESTED",
+            entity_type="User",
+            entity_id=str(user.id),
+            target_user_id=user.id,
+            ip_address=ip,
+            request_id=getattr(request.state, "request_id", None),
+        )
+        await db.commit()
+
+        base_url = _resolve_base_url(request, smtp_cfg.app_base_url)
+        reset_url = f"{base_url}/reset-password?token={raw_token}"
+        try:
+            await send_password_reset_email(db, user.email, user.full_name, reset_url)
+        except Exception as exc:
+            logger.error("Failed to send password reset email: %s", exc.__class__.__name__)
+    else:
+        await db.commit()
+
+    return generic_msg
+
+
+@router.post("/verify-email", summary="Verify Email Address Using One-Time Token")
+async def verify_email_token(
+    payload: VerifyEmailTokenRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = get_client_ip(request)
+    token_hash = hash_session_token(payload.token.strip())
+    row = (
+        await db.execute(
+            select(EmailVerificationToken).where(
+                EmailVerificationToken.token_hash == token_hash,
+                EmailVerificationToken.used_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    if not row or (ensure_utc(row.expires_at) or now) <= now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification link is invalid or has expired.",
+        )
+
+    user = (await db.execute(select(User).where(User.id == row.user_id))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User account not found.")
+
+    row.used_at = now
+    user.is_verified = True
     await record_audit_event(
         db=db,
-        action="USER_LOGIN_SUCCESS",
+        action="EMAIL_VERIFIED",
         entity_type="User",
         entity_id=str(user.id),
         user_id=user.id,
         target_user_id=user.id,
         ip_address=ip,
-        request_id=req_id,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await db.commit()
+    return {"status": "success", "message": "Email address verified successfully."}
+
+
+@router.post("/verify-email/resend", summary="Resend Email Verification Link")
+async def resend_verification_email(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.is_verified:
+        return {"status": "already_verified", "message": "Your email address is already verified."}
+    smtp_cfg = await get_effective_smtp_config(db)
+    if not is_smtp_ready(smtp_cfg):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="SMTP email is not configured.")
+
+    now = datetime.now(timezone.utc)
+    raw_token = secrets.token_urlsafe(32)
+    await db.execute(
+        update(EmailVerificationToken)
+        .where(EmailVerificationToken.user_id == current_user.id, EmailVerificationToken.used_at.is_(None))
+        .values(used_at=now)
+    )
+    db.add(
+        EmailVerificationToken(
+            user_id=current_user.id,
+            token_hash=hash_session_token(raw_token),
+            expires_at=now + timedelta(hours=24),
+            created_at=now,
+        )
     )
     await db.commit()
 
-    return LoginResponse(
-        status="authenticated",
-        must_change_password=user.must_change_password,
-        message="Login successful.",
-        user=_build_user_dict(user),
-    )
+    base_url = _resolve_base_url(request, smtp_cfg.app_base_url)
+    verify_url = f"{base_url}/verify-email?token={raw_token}"
+    try:
+        await send_email_verification_email(db, current_user.email, current_user.full_name, verify_url)
+    except Exception as exc:
+        logger.error("Failed to send verification email: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Failed to send verification email.")
+
+    return {"status": "sent", "message": "Verification email sent."}
 
 
 @router.post("/lock", summary="Lock Workstation")
@@ -361,6 +708,13 @@ async def change_password(
         request_id=getattr(request.state, "request_id", None),
     )
     await db.commit()
+    await send_notification_email(
+        db,
+        current_user.email,
+        current_user.full_name,
+        "Your password was changed",
+        "Your account password was just changed. If you did not make this change, contact an administrator immediately.",
+    )
     return {"status": "success", "message": "Password updated successfully."}
 
 
@@ -498,6 +852,13 @@ async def reset_password_with_backup_code(
         request_id=req_id,
     )
     await db.commit()
+    await send_notification_email(
+        db,
+        user.email,
+        user.full_name,
+        "Password reset using backup code",
+        "Your password was reset using a single-use backup recovery code. If this was not you, contact an administrator immediately.",
+    )
     return {"status": "success", "message": "Password reset successfully. Please sign in with your new password."}
 
 
@@ -582,4 +943,11 @@ async def reset_password_with_token(
         request_id=req_id,
     )
     await db.commit()
+    await send_notification_email(
+        db,
+        user.email,
+        user.full_name,
+        "Your password was reset",
+        "Your account password was just reset via a one-time reset link. If this was not you, contact an administrator immediately.",
+    )
     return {"status": "success", "message": "Password reset successfully. Please sign in with your new password."}

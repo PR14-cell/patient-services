@@ -1,21 +1,34 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
 import { apiClient } from "@/lib/api";
-import { Building2, AlertCircle, ArrowRight, CheckCircle2 } from "lucide-react";
+import { Building2, AlertCircle, ArrowRight, CheckCircle2, Mail } from "lucide-react";
+
+interface EmailFeatures {
+  email_enabled: boolean;
+  login_otp_enabled: boolean;
+  password_reset_email_enabled: boolean;
+}
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, isInstalled } = useAuth();
+  const { login, verifyLoginOtp, isInstalled } = useAuth();
   const { organizationName, organizationSubtitle, logoUrl } = useOrganization();
-  const [mode, setMode] = useState<"login" | "forgot">("login");
+  const [mode, setMode] = useState<"login" | "otp" | "forgot">("login");
+  const [forgotMethod, setForgotMethod] = useState<"email" | "backup">("backup");
+  const [emailFeatures, setEmailFeatures] = useState<EmailFeatures>({
+    email_enabled: false,
+    login_otp_enabled: false,
+    password_reset_email_enabled: false,
+  });
 
   // Login state
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [otpCode, setOtpCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -24,6 +37,20 @@ export default function LoginPage() {
   const [backupCode, setBackupCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+
+  useEffect(() => {
+    apiClient
+      .get<EmailFeatures>("/auth/email-features")
+      .then((res) => {
+        setEmailFeatures(res);
+        if (res.password_reset_email_enabled) {
+          setForgotMethod("email");
+        }
+      })
+      .catch(() => {
+        // Default to non-email auth when unreachable
+      });
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,13 +61,76 @@ export default function LoginPage() {
     setIsSubmitting(true);
     try {
       const res = await login(email, password);
-      if (res.mustChangePassword) {
+      if (res.requiresOtp) {
+        setOtpCode("");
+        setSuccessMsg(res.message || "Verification code sent to your email.");
+        setMode("otp");
+      } else if (res.mustChangePassword) {
         router.replace("/change-password");
       } else {
         router.push("/dashboard");
       }
     } catch (err: any) {
       setError(err?.message || "Invalid email or password. Please verify your credentials.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpCode.trim().length !== 6) {
+      setError("Enter the 6-digit verification code from your email.");
+      return;
+    }
+    setError(null);
+    setSuccessMsg(null);
+    setIsSubmitting(true);
+    try {
+      const res = await verifyLoginOtp(email, otpCode.trim());
+      if (res.mustChangePassword) {
+        router.replace("/change-password");
+      } else {
+        router.push("/dashboard");
+      }
+    } catch (err: any) {
+      setError(err?.message || "Incorrect or expired verification code.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    setError(null);
+    setSuccessMsg(null);
+    setIsSubmitting(true);
+    try {
+      const res = await apiClient<{ message: string }>("/auth/otp/resend", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+      setSuccessMsg(res.message || "A new verification code has been sent.");
+    } catch (err: any) {
+      setError(err?.message || "Could not resend verification code.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleForgotEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) return;
+    setError(null);
+    setSuccessMsg(null);
+    setIsSubmitting(true);
+    try {
+      const res = await apiClient<{ message: string }>("/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+      });
+      setSuccessMsg(res.message || "If an account exists for that email, a reset link has been sent.");
+    } catch (err: any) {
+      setError(err?.message || "Could not send password reset email.");
     } finally {
       setIsSubmitting(false);
     }
@@ -106,7 +196,7 @@ export default function LoginPage() {
           )}
         </div>
 
-        {mode === "login" ? (
+        {mode === "login" && (
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
             {successMsg && (
               <div className="flex items-start gap-2 p-3 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md">
@@ -179,11 +269,21 @@ export default function LoginPage() {
               </div>
             )}
           </form>
-        ) : (
-          <form onSubmit={handleBackupReset} className="p-6 space-y-3.5 text-xs">
-            <div className="text-slate-600">
-              Use one of your single-use backup recovery codes to set a new password.
+        )}
+
+        {mode === "otp" && (
+          <form onSubmit={handleVerifyOtp} className="p-6 space-y-4 text-xs">
+            <div className="flex items-center gap-2 text-slate-700">
+              <Mail className="w-4 h-4 text-blue-600 shrink-0" />
+              <span>Enter the 6-digit code sent to <span className="font-semibold">{email}</span>.</span>
             </div>
+
+            {successMsg && (
+              <div className="flex items-start gap-2 p-2.5 text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <span>{successMsg}</span>
+              </div>
+            )}
 
             {error && (
               <div className="flex items-start gap-2 p-2.5 text-red-700 bg-red-50 border border-red-200 rounded-md">
@@ -193,66 +293,183 @@ export default function LoginPage() {
             )}
 
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Username / Email</label>
-              <input
-                type="email"
-                required
-                autoFocus
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@organization.com"
-                className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block font-medium text-slate-700 mb-1">Backup Recovery Code</label>
+              <label className="block font-medium text-slate-700 mb-1">Verification Code</label>
               <input
                 type="text"
+                inputMode="numeric"
+                maxLength={6}
                 required
-                value={backupCode}
-                onChange={(e) => setBackupCode(e.target.value.toUpperCase())}
-                placeholder="XXXX-XXXX"
-                className="w-full px-3 py-2 border border-slate-300 rounded-md font-mono uppercase focus:outline-none focus:ring-1 focus:ring-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block font-medium text-slate-700 mb-1">New Password</label>
-              <input
-                type="password"
-                required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Min 12 chars, upper, lower, digit, symbol"
-                className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block font-medium text-slate-700 mb-1">Confirm New Password</label>
-              <input
-                type="password"
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900"
+                autoFocus
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="123456"
+                className="w-full px-3 py-2 border border-slate-300 rounded-md text-center font-mono text-base tracking-[0.4em] focus:outline-none focus:ring-1 focus:ring-slate-900"
               />
             </div>
 
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-medium rounded-md transition"
+              disabled={isSubmitting || otpCode.length !== 6}
+              className="w-full px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-medium rounded-md transition cursor-pointer"
             >
-              {isSubmitting ? "Resetting..." : "Reset Password"}
+              {isSubmitting ? "Verifying..." : "Verify & Sign in"}
             </button>
+
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={handleResendOtp}
+                className="text-blue-600 hover:underline font-medium"
+              >
+                Resend code
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setSuccessMsg(null);
+                  setOtpCode("");
+                  setMode("login");
+                }}
+                className="text-slate-500 hover:text-slate-800 font-medium"
+              >
+                Back to sign in
+              </button>
+            </div>
+          </form>
+        )}
+
+        {mode === "forgot" && (
+          <div className="p-6 space-y-3.5 text-xs">
+            {emailFeatures.password_reset_email_enabled && (
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => { setError(null); setSuccessMsg(null); setForgotMethod("email"); }}
+                  className={`py-1 rounded transition ${forgotMethod === "email" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-800"}`}
+                >
+                  Email Reset Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setError(null); setSuccessMsg(null); setForgotMethod("backup"); }}
+                  className={`py-1 rounded transition ${forgotMethod === "backup" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-800"}`}
+                >
+                  Backup Code
+                </button>
+              </div>
+            )}
+
+            {successMsg && (
+              <div className="flex items-start gap-2 p-2.5 text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            {error && (
+              <div className="flex items-start gap-2 p-2.5 text-red-700 bg-red-50 border border-red-200 rounded-md">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {forgotMethod === "email" && emailFeatures.password_reset_email_enabled ? (
+              <form onSubmit={handleForgotEmail} className="space-y-3.5">
+                <div className="text-slate-600">
+                  Enter your work email and we will send you a one-time password reset link.
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Work email</label>
+                  <input
+                    type="email"
+                    required
+                    autoFocus
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@organization.com"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-medium rounded-md transition"
+                >
+                  {isSubmitting ? "Sending..." : "Send Reset Link"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleBackupReset} className="space-y-3.5">
+                <div className="text-slate-600">
+                  Use one of your single-use backup recovery codes to set a new password.
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Username / Email</label>
+                  <input
+                    type="email"
+                    required
+                    autoFocus
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@organization.com"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Backup Recovery Code</label>
+                  <input
+                    type="text"
+                    required
+                    value={backupCode}
+                    onChange={(e) => setBackupCode(e.target.value.toUpperCase())}
+                    placeholder="XXXX-XXXX"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-md font-mono uppercase focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">New Password</label>
+                  <input
+                    type="password"
+                    required
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min 12 chars, upper, lower, digit, symbol"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Confirm New Password</label>
+                  <input
+                    type="password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-medium rounded-md transition"
+                >
+                  {isSubmitting ? "Resetting..." : "Reset Password"}
+                </button>
+              </form>
+            )}
 
             <div className="pt-2 text-center border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => {
                   setError(null);
+                  setSuccessMsg(null);
                   setMode("login");
                 }}
                 className="text-blue-600 hover:underline font-medium"
@@ -260,7 +477,7 @@ export default function LoginPage() {
                 Back to sign in
               </button>
             </div>
-          </form>
+          </div>
         )}
       </div>
     </div>

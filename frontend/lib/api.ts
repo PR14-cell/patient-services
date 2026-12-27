@@ -145,6 +145,8 @@ export async function apiClient<T>(
       : "";
     const isCredentialRejection =
       endpoint.includes("/auth/login") ||
+      endpoint.includes("/auth/otp/verify") ||
+      endpoint.includes("/auth/otp/resend") ||
       (endpoint.includes("/auth/unlock") && errorDetail.toLowerCase().includes("incorrect password"));
     if (response.status === 423 && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("workstation_locked"));

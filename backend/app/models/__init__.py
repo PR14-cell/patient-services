@@ -20,6 +20,7 @@ from app.models.follow_up import FollowUpTask
 from app.models.appointment import Appointment
 from app.models.production import ProductionCorrectionLog, ProductionLedger, ProductionTarget
 from app.models.note_template import NoteTemplate
+from app.models.smtp_settings import EmailVerificationToken, SMTPSettings
 
 __all__ = [
     "Base",
@@ -47,4 +48,6 @@ __all__ = [
     "ProductionLedger",
     "ProductionTarget",
     "NoteTemplate",
+    "SMTPSettings",
+    "EmailVerificationToken",
 ]

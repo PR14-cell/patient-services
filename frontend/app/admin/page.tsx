@@ -31,6 +31,8 @@ import {
   Database,
   Download,
   LogOut,
+  Mail,
+  Send,
 } from "lucide-react";
 
 interface AuditLogItem {
@@ -98,6 +100,25 @@ interface BackupStatus {
   last_restore_at?: string | null;
 }
 
+interface SmtpSettingsForm {
+  is_enabled: boolean;
+  is_ready?: boolean;
+  host: string;
+  port: number;
+  use_tls: boolean;
+  use_ssl: boolean;
+  username: string;
+  password: string;
+  has_password?: boolean;
+  from_email: string;
+  from_name: string;
+  app_base_url: string;
+  enable_login_otp: boolean;
+  enable_password_reset_email: boolean;
+  enable_email_verification: boolean;
+  enable_notifications: boolean;
+}
+
 interface BackupPreview {
   valid: boolean;
   encrypted: boolean;
@@ -155,7 +176,7 @@ export default function AdminPage() {
   const canManageTargets = hasPermission("production:targets:manage");
   const canReadAudit = hasPermission("audit:read");
 
-  const [activeTab, setActiveTab] = useState<"organization" | "practices" | "teams" | "users" | "targets" | "templates" | "audit" | "backup">("organization");
+  const [activeTab, setActiveTab] = useState<"organization" | "practices" | "teams" | "users" | "targets" | "templates" | "audit" | "backup" | "email">("organization");
   const [practices, setPractices] = useState<Practice[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
@@ -194,6 +215,29 @@ export default function AdminPage() {
   const [recoveryPassword, setRecoveryPassword] = useState("");
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [isDownloadingRecovery, setIsDownloadingRecovery] = useState(false);
+
+  // Email / SMTP states
+  const [smtpForm, setSmtpForm] = useState<SmtpSettingsForm>({
+    is_enabled: false,
+    is_ready: false,
+    host: "smtp.gmail.com",
+    port: 587,
+    use_tls: true,
+    use_ssl: false,
+    username: "",
+    password: "",
+    has_password: false,
+    from_email: "",
+    from_name: "Patient Services Hub",
+    app_base_url: "",
+    enable_login_otp: false,
+    enable_password_reset_email: true,
+    enable_email_verification: false,
+    enable_notifications: true,
+  });
+  const [isSavingSmtp, setIsSavingSmtp] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [isSendingTestEmail, setIsSendingTestEmail] = useState(false);
 
   // Sync initial branding when context loads
   useEffect(() => {
@@ -282,6 +326,26 @@ export default function AdminPage() {
     }
   }, [isAdmin]);
 
+  const loadSmtpSettings = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const data = await apiClient<Omit<SmtpSettingsForm, "password">>("/admin/smtp");
+      setSmtpForm({
+        ...data,
+        password: "",
+        username: data.username || "",
+        from_email: data.from_email || "",
+        from_name: data.from_name || "Patient Services Hub",
+        app_base_url: data.app_base_url || "",
+      });
+      if (!testEmailTo && currentUser?.email) {
+        setTestEmailTo(currentUser.email);
+      }
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load email settings", "error");
+    }
+  }, [isAdmin, currentUser?.email, testEmailTo]);
+
   useEffect(() => {
     if (activeTab === "audit" && canReadAudit) {
       const timer = setTimeout(() => {
@@ -292,8 +356,10 @@ export default function AdminPage() {
       loadNoteTemplates();
     } else if (activeTab === "backup" && isAdmin) {
       loadBackupStatus();
+    } else if (activeTab === "email" && isAdmin) {
+      loadSmtpSettings();
     }
-  }, [activeTab, canReadAudit, isAdmin, loadAuditLogs, loadNoteTemplates, loadBackupStatus]);
+  }, [activeTab, canReadAudit, isAdmin, loadAuditLogs, loadNoteTemplates, loadBackupStatus, loadSmtpSettings]);
 
   useEffect(() => {
     loadData();
@@ -688,6 +754,63 @@ export default function AdminPage() {
     }
   };
 
+  const handleSaveSmtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingSmtp(true);
+    try {
+      const payload: Record<string, any> = {
+        is_enabled: smtpForm.is_enabled,
+        host: smtpForm.host.trim(),
+        port: Number(smtpForm.port),
+        use_tls: smtpForm.use_tls,
+        use_ssl: smtpForm.use_ssl,
+        username: smtpForm.username.trim(),
+        from_email: smtpForm.from_email.trim(),
+        from_name: smtpForm.from_name.trim(),
+        app_base_url: smtpForm.app_base_url.trim(),
+        enable_login_otp: smtpForm.enable_login_otp,
+        enable_password_reset_email: smtpForm.enable_password_reset_email,
+        enable_email_verification: smtpForm.enable_email_verification,
+        enable_notifications: smtpForm.enable_notifications,
+      };
+      if (smtpForm.password.trim()) {
+        payload.password = smtpForm.password.trim();
+      }
+      const updated = await apiClient<Omit<SmtpSettingsForm, "password">>("/admin/smtp", {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      setSmtpForm({
+        ...updated,
+        password: "",
+        username: updated.username || "",
+        from_email: updated.from_email || "",
+        from_name: updated.from_name || "Patient Services Hub",
+        app_base_url: updated.app_base_url || "",
+      });
+      showToast("Email (SMTP) settings saved", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to save email settings", "error");
+    } finally {
+      setIsSavingSmtp(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setIsSendingTestEmail(true);
+    try {
+      const res = await apiClient<{ message: string }>("/admin/smtp/test", {
+        method: "POST",
+        body: JSON.stringify({ to_email: testEmailTo.trim() || undefined }),
+      });
+      showToast(res.message || "Test email sent", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to send test email", "error");
+    } finally {
+      setIsSendingTestEmail(false);
+    }
+  };
+
   const handleCreateTarget = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -860,6 +983,19 @@ export default function AdminPage() {
               >
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                 <span>Audit Logs</span>
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                onClick={() => setActiveTab("email")}
+                className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
+                  activeTab === "email"
+                    ? "border-blue-600 text-blue-600 font-semibold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5 shrink-0" />
+                <span>Email</span>
               </button>
             )}
             {isAdmin && (
@@ -1466,6 +1602,232 @@ export default function AdminPage() {
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: EMAIL (GMAIL / SMTP) */}
+          {activeTab === "email" && isAdmin && (
+            <div className="space-y-4 max-w-3xl">
+              <form onSubmit={handleSaveSmtp} className="bg-white rounded-md border border-slate-200 shadow-xs p-5 space-y-4 text-xs">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Email (Gmail / SMTP)</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Configure Gmail SMTP for login OTP codes, password reset links, email verification, and alerts.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smtpForm.is_enabled}
+                      onChange={(e) => setSmtpForm({ ...smtpForm, is_enabled: e.target.checked })}
+                    />
+                    <span className="font-medium text-slate-800">Enable Email</span>
+                  </label>
+                </div>
+
+                <div className="p-2.5 rounded-md bg-blue-50 border border-blue-200 text-blue-900 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong>Gmail tip:</strong> Use <span className="font-mono">smtp.gmail.com</span> port <span className="font-mono">587</span> (STARTTLS) and a 16-character <strong>Google App Password</strong> (not your regular Gmail password).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSmtpForm((prev) => ({
+                        ...prev,
+                        host: "smtp.gmail.com",
+                        port: 587,
+                        use_tls: true,
+                        use_ssl: false,
+                      }))
+                    }
+                    className="px-2 py-0.5 bg-white border border-blue-300 rounded text-blue-700 font-medium hover:bg-blue-100 shrink-0"
+                  >
+                    Apply Gmail Preset
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block font-medium text-slate-700 mb-1">SMTP Host</label>
+                    <input
+                      type="text"
+                      required
+                      value={smtpForm.host}
+                      onChange={(e) => setSmtpForm({ ...smtpForm, host: e.target.value })}
+                      placeholder="smtp.gmail.com"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Port</label>
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={65535}
+                      value={smtpForm.port}
+                      onChange={(e) => {
+                        const p = Number(e.target.value) || 587;
+                        setSmtpForm({ ...smtpForm, port: p, use_ssl: p === 465, use_tls: p !== 465 });
+                      }}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Gmail / SMTP Username</label>
+                    <input
+                      type="text"
+                      value={smtpForm.username}
+                      onChange={(e) => setSmtpForm({ ...smtpForm, username: e.target.value })}
+                      placeholder="yourclinic@gmail.com"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      App Password {smtpForm.has_password && <span className="text-emerald-700 font-normal">(saved)</span>}
+                    </label>
+                    <input
+                      type="password"
+                      value={smtpForm.password}
+                      onChange={(e) => setSmtpForm({ ...smtpForm, password: e.target.value })}
+                      placeholder={smtpForm.has_password ? "Leave blank to keep saved password" : "16-character App Password"}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">From Email</label>
+                    <input
+                      type="email"
+                      value={smtpForm.from_email}
+                      onChange={(e) => setSmtpForm({ ...smtpForm, from_email: e.target.value })}
+                      placeholder="yourclinic@gmail.com"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">From Name</label>
+                    <input
+                      type="text"
+                      value={smtpForm.from_name}
+                      onChange={(e) => setSmtpForm({ ...smtpForm, from_name: e.target.value })}
+                      placeholder="Patient Services Hub"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">App Base URL (for links)</label>
+                    <input
+                      type="url"
+                      value={smtpForm.app_base_url}
+                      onChange={(e) => setSmtpForm({ ...smtpForm, app_base_url: e.target.value })}
+                      placeholder="https://hub.example.com"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 space-y-2">
+                  <div className="font-medium text-slate-700">Email Features</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="flex items-start gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={smtpForm.enable_login_otp}
+                        onChange={(e) => setSmtpForm({ ...smtpForm, enable_login_otp: e.target.checked })}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-medium text-slate-900">Login OTP (6-digit code)</div>
+                        <div className="text-[11px] text-slate-500">Require email verification code at every sign-in.</div>
+                      </div>
+                    </label>
+                    <label className="flex items-start gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={smtpForm.enable_password_reset_email}
+                        onChange={(e) => setSmtpForm({ ...smtpForm, enable_password_reset_email: e.target.checked })}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-medium text-slate-900">Password Reset Emails</div>
+                        <div className="text-[11px] text-slate-500">Allow users to request 1-hour reset links by email.</div>
+                      </div>
+                    </label>
+                    <label className="flex items-start gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={smtpForm.enable_email_verification}
+                        onChange={(e) => setSmtpForm({ ...smtpForm, enable_email_verification: e.target.checked })}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-medium text-slate-900">Email Verification</div>
+                        <div className="text-[11px] text-slate-500">Send verification links when adding new users.</div>
+                      </div>
+                    </label>
+                    <label className="flex items-start gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={smtpForm.enable_notifications}
+                        onChange={(e) => setSmtpForm({ ...smtpForm, enable_notifications: e.target.checked })}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-medium text-slate-900">Account Notifications</div>
+                        <div className="text-[11px] text-slate-500">Welcome, password-changed, and reset alerts (no patient PHI).</div>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-slate-500">
+                    Test your credentials below after saving. Test email works even before enabling globally.
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={isSavingSmtp}
+                    className="shrink-0 px-4 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md font-medium cursor-pointer"
+                  >
+                    {isSavingSmtp ? "Saving..." : "Save Email Settings"}
+                  </button>
+                </div>
+              </form>
+
+              <div className="bg-white rounded-md border border-slate-200 shadow-xs p-5 space-y-3 text-xs">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">Send Test Email</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Verify your Gmail / SMTP connection using the saved settings above.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <input
+                    type="email"
+                    value={testEmailTo}
+                    onChange={(e) => setTestEmailTo(e.target.value)}
+                    placeholder="recipient@example.com"
+                    className="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-md"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSendingTestEmail || !smtpForm.has_password}
+                    onClick={handleSendTestEmail}
+                    className="shrink-0 flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-md font-medium cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{isSendingTestEmail ? "Sending..." : "Send Test Email"}</span>
+                  </button>
+                </div>
               </div>
             </div>
           )}

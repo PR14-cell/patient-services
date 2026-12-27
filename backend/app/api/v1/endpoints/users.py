@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import logging
 import secrets
 from typing import List
 import uuid
@@ -11,13 +12,22 @@ from app.api.deps import get_client_ip
 from app.core.security import hash_password, hash_session_token, validate_password_strength
 from app.db.session import get_db
 from app.models.rbac import Role
+from app.models.smtp_settings import EmailVerificationToken
 from app.models.user import BackupCode, PasswordResetToken, User, UserSession
 from app.permissions.rbac import get_user_permissions, require_permission, require_role
 from app.schemas.auth import AdminResetPasswordRequest, AdminResetPasswordResponse
 from app.schemas.user import RoleSummary, UserCreate, UserRead, UserUpdate
 from app.services.audit_service import record_audit_event
+from app.services.email_service import (
+    get_effective_smtp_config,
+    is_smtp_ready,
+    send_email_verification_email,
+    send_notification_email,
+    send_password_reset_email,
+)
 
 router = APIRouter(prefix="/users", tags=["User Management"])
+logger = logging.getLogger(__name__)
 
 
 def _to_user_read(u: User) -> UserRead:
@@ -111,6 +121,38 @@ async def create_user(
         new_values={"email": clean_email, "roles": user_in.role_names},
     )
     await db.commit()
+
+    # Best-effort welcome & email verification link when SMTP is configured
+    smtp_cfg = await get_effective_smtp_config(db)
+    if is_smtp_ready(smtp_cfg):
+        base_url = smtp_cfg.app_base_url or (request.headers.get("Origin") or str(request.base_url)).rstrip("/")
+        if smtp_cfg.enable_email_verification:
+            now = datetime.now(timezone.utc)
+            verify_raw = secrets.token_urlsafe(32)
+            new_user.is_verified = False
+            db.add(
+                EmailVerificationToken(
+                    user_id=new_user.id,
+                    token_hash=hash_session_token(verify_raw),
+                    expires_at=now + timedelta(hours=24),
+                    created_at=now,
+                )
+            )
+            await db.commit()
+            try:
+                await send_email_verification_email(
+                    db, new_user.email, new_user.full_name, f"{base_url}/verify-email?token={verify_raw}"
+                )
+            except Exception as exc:
+                logger.warning("Failed to send email verification link: %s", exc.__class__.__name__)
+        elif smtp_cfg.enable_notifications:
+            await send_notification_email(
+                db,
+                new_user.email,
+                new_user.full_name,
+                "Your account is ready",
+                f"An administrator has created your account. You can sign in at {base_url}/login using your work email.",
+            )
 
     reloaded = (
         await db.execute(
@@ -297,6 +339,26 @@ async def admin_reset_user_password(
         },
     )
     await db.commit()
+
+    # Best-effort notification / reset-link email via SMTP
+    smtp_cfg = await get_effective_smtp_config(db)
+    if is_smtp_ready(smtp_cfg):
+        base_url = smtp_cfg.app_base_url or (request.headers.get("Origin") or str(request.base_url)).rstrip("/")
+        if reset_in.mode == "link" and raw_token:
+            try:
+                await send_password_reset_email(
+                    db, target_user.email, target_user.full_name, f"{base_url}/reset-password?token={raw_token}"
+                )
+            except Exception as exc:
+                logger.warning("Failed to send password reset link email: %s", exc.__class__.__name__)
+        elif reset_in.mode == "temporary":
+            await send_notification_email(
+                db,
+                target_user.email,
+                target_user.full_name,
+                "Your password was reset by an administrator",
+                "An administrator has set a temporary password for your account. Sign in and change it right away.",
+            )
 
     return AdminResetPasswordResponse(
         status="success",

@@ -28,7 +28,9 @@ export interface User {
 }
 
 export interface LoginResult {
+  requiresOtp?: boolean;
   mustChangePassword?: boolean;
+  message?: string;
   user?: User;
 }
 
@@ -46,6 +48,7 @@ interface AuthContextType {
   isInstalled: boolean | null;
   checkInstallation: () => Promise<boolean>;
   login: (email: string, password: string) => Promise<LoginResult>;
+  verifyLoginOtp: (email: string, otpCode: string) => Promise<LoginResult>;
   unlockWorkstation: (password: string) => Promise<void>;
   lockWorkstation: () => Promise<void>;
   logout: () => Promise<void>;
@@ -58,7 +61,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 60 minutes inactivity lock
 const LOCKED_USER_HINT_KEY = "hub_locked_user_hint";
-const PUBLIC_PATHS = new Set(["/login", "/setup", "/reset-password"]);
+const PUBLIC_PATHS = new Set(["/login", "/setup", "/reset-password", "/verify-email"]);
 
 function readLockedHint(): LockedUserHint | null {
   if (typeof window === "undefined") return null;
@@ -175,7 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       saveLockedHint(null);
       window.dispatchEvent(new CustomEvent("auth_caches_clear"));
       const currentPath = pathnameRef.current;
-      if (currentPath !== "/login" && currentPath !== "/setup" && currentPath !== "/reset-password") {
+      if (currentPath !== "/login" && currentPath !== "/setup" && currentPath !== "/reset-password" && currentPath !== "/verify-email") {
         router.push("/login");
       }
     };
@@ -220,11 +223,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (email: string, password: string): Promise<LoginResult> => {
     const res = await apiClient<{
       status: string;
+      requires_otp?: boolean;
       must_change_password: boolean;
-      user: User;
+      message?: string;
+      user?: User;
     }>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
+    });
+
+    if (res.requires_otp) {
+      return { requiresOtp: true, message: res.message };
+    }
+
+    if (res.user) {
+      setUser(res.user);
+      setIsLocked(false);
+      const hint = { full_name: res.user.full_name, email: res.user.email };
+      setLockedUserHint(hint);
+      saveLockedHint(hint);
+      lastActivityRef.current = Date.now();
+    }
+
+    return {
+      mustChangePassword: res.must_change_password,
+      user: res.user,
+    };
+  };
+
+  const verifyLoginOtp = async (email: string, otpCode: string): Promise<LoginResult> => {
+    const res = await apiClient<{
+      status: string;
+      must_change_password: boolean;
+      user: User;
+    }>("/auth/otp/verify", {
+      method: "POST",
+      body: JSON.stringify({ email, otp_code: otpCode }),
     });
 
     setUser(res.user);
@@ -299,6 +333,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isInstalled,
         checkInstallation,
         login,
+        verifyLoginOtp,
         unlockWorkstation,
         lockWorkstation,
         logout,
