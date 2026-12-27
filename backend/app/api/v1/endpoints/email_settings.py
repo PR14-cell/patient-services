@@ -176,10 +176,14 @@ async def send_test_email(
         )
     except Exception as exc:
         logger.warning("SMTP test email failed: %s", exc.__class__.__name__)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"SMTP send failed ({exc.__class__.__name__}). Check host, port, email, and Gmail App Password.",
-        )
+        if isinstance(exc, (TimeoutError, OSError)):
+            detail = (
+                f"Could not reach {cfg.host}:{cfg.port} ({exc.__class__.__name__}). "
+                "Check that outbound port 587 (or 465 SSL) is open in your firewall/router."
+            )
+        else:
+            detail = f"SMTP send failed ({exc.__class__.__name__}). Check host, port, email, and Gmail App Password."
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
     await record_audit_event(
         db=db,
