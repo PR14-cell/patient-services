@@ -205,23 +205,31 @@ async def test_email_verification_blocks_otp_and_new_user_requires_password_chan
 
     await client.post("/api/v1/auth/logout", headers=adm_headers)
 
-    # Unverified user trying to sign in gets 403 and NO OTP is sent
+    # Unverified user logs in directly with password: NO OTP sent, NO OTP requested, is_verified=False, must_change_password=True
     with patch("app.api.v1.endpoints.auth.send_email_verification_email", side_effect=fake_verify), \
          patch("app.api.v1.endpoints.auth.send_otp_email", side_effect=fake_otp):
-        blocked = await client.post(
+        unverified_login = await client.post(
             "/api/v1/auth/login",
             json={"email": "newstaff@example.com", "password": "TempUserPass#2026!"},
         )
-    assert blocked.status_code == 403
-    assert "verify your email" in blocked.json()["detail"].lower()
+    assert unverified_login.status_code == 200
+    assert unverified_login.json()["requires_otp"] is False
+    assert unverified_login.json()["status"] == "authenticated"
+    assert unverified_login.json()["user"]["is_verified"] is False
+    assert unverified_login.json()["must_change_password"] is True
     assert sent_otp == {}
 
-    # Verify email using latest emailed token
+    # Protected API still blocked until temp password is changed
+    assert (await client.get("/api/v1/patients")).status_code == 403
+
+    # Verify email using emailed token
     vtok = sent_verify["url"].split("token=")[1]
     vres = await client.post("/api/v1/auth/verify-email", json={"token": vtok})
     assert vres.status_code == 200
 
-    # Now login sends OTP -> after OTP verify, must_change_password=True is enforced
+    # Logout and sign back in -> NOW OTP IS sent and required!
+    csrf_tmp = unverified_login.cookies.get("csrf_token")
+    await client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": csrf_tmp})
     with patch("app.api.v1.endpoints.auth.send_otp_email", side_effect=fake_otp):
         lres = await client.post(
             "/api/v1/auth/login",
