@@ -4,7 +4,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.organization import Organization
-from app.models.practice import Practice
 from app.models.rbac import Permission, Role
 
 logger = logging.getLogger(__name__)
@@ -108,19 +107,13 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
             existing_role.permissions = list(perm_objs)
     await db.flush()
 
-    # 3. Seed Default Organization
+    # 3. Seed Default Organization (clean, zero sample contact data)
     org_stmt = select(Organization).limit(1)
     org = (await db.execute(org_stmt)).scalar_one_or_none()
     if not org:
         org = Organization(
             name="Patient Services Hub",
-            subtitle="Healthcare Operations & Production Portal",
-            address="100 Enterprise Way",
-            city="Phoenix",
-            state="AZ",
-            zip_code="85001",
-            phone="800-555-0199",
-            email="operations@patientserviceshub.example",
+            subtitle="",
         )
         db.add(org)
         await db.flush()
@@ -133,30 +126,13 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
         org_settings = OrganizationSettings(
             organization_id=org.id,
             organization_name=org.name or "Patient Services Hub",
-            organization_subtitle=org.subtitle or "Healthcare Operations & Production Portal",
+            organization_subtitle=org.subtitle or "",
             logo_url=None,
         )
         db.add(org_settings)
         await db.flush()
 
-    # 5. Seed Default Practice
-    practice_stmt = select(Practice).where(Practice.organization_id == org.id).limit(1)
-    practice = (await db.execute(practice_stmt)).scalar_one_or_none()
-    if not practice:
-        practice = Practice(
-            organization_id=org.id,
-            name="Main Medical Center",
-            practice_code="MAIN-MED",
-            phone="800-555-0100",
-            email="clinic@patientserviceshub.example",
-            city="Phoenix",
-            state="AZ",
-            time_zone="America/New_York",
-        )
-        db.add(practice)
-        await db.flush()
-
-    # 6. Seed Default Note Templates
+    # 5. Seed Default Note Templates (generic starter presets; editable/removable per user)
     from app.models.note_template import NoteTemplate
     default_templates = [
         ("Left Voicemail", "Left voicemail requesting a callback regarding upcoming appointment.", "Outreach"),

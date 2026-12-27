@@ -5,6 +5,7 @@ from typing import AsyncGenerator
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -17,6 +18,8 @@ from app.db.base import Base
 from app.db.init_db import seed_roles_and_permissions
 from app.db.session import get_db
 from app.main import app
+from app.models.organization import Organization
+from app.models.practice import Practice
 from app.models.rbac import Role
 from app.models.user import User
 
@@ -51,6 +54,10 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 
     async with TestSessionLocal() as session:
         await seed_roles_and_permissions(session)
+        # Seed a test-only practice (production starts clean with zero sample practices)
+        org = (await session.execute(select(Organization).limit(1))).scalar_one()
+        session.add(Practice(organization_id=org.id, name="Test Clinic", practice_code="TEST-01", is_active=True))
+        await session.commit()
         yield session
 
     async with test_engine.begin() as conn:
