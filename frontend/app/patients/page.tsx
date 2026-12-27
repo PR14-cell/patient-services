@@ -238,8 +238,8 @@ function PatientsContent() {
         phone_number: editForm.phone_number.trim(),
         account_number: editForm.account_number.trim(),
         practice_id: editForm.practice_id || undefined,
-        email: editForm.email.trim() || undefined,
-        address: editForm.address.trim() || undefined,
+        email: editForm.email.trim(),
+        address: editForm.address.trim(),
       });
       showToast("Patient updated", "success");
       setEditingPatient(null);
@@ -319,14 +319,14 @@ function PatientsContent() {
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
-                <th className="py-2.5 px-3 whitespace-nowrap">Record ID</th>
-                <th className="py-2.5 px-3">Name</th>
-                <th className="py-2.5 px-3">Account #</th>
-                <th className="py-2.5 px-3">Phone</th>
-                <th className="py-2.5 px-3">Facility</th>
-                <th className="py-2.5 px-3">Email</th>
-                <th className="py-2.5 px-3">Added</th>
-                <th className="py-2.5 px-3 text-center">Actions</th>
+                <th className="py-2 px-2.5 whitespace-nowrap">Record ID</th>
+                <th className="py-2 px-2.5">Name</th>
+                <th className="py-2 px-2.5 whitespace-nowrap">Account #</th>
+                <th className="py-2 px-2.5 whitespace-nowrap">Phone</th>
+                <th className="py-2 px-2.5">Facility</th>
+                <th className="py-2 px-2.5">Email</th>
+                <th className="py-2 px-2.5 whitespace-nowrap">Added</th>
+                <th className="py-2 px-2.5 text-center whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -358,7 +358,7 @@ function PatientsContent() {
               ) : (
                 patients.map((pat) => (
                   <tr key={pat.id} className="hover:bg-slate-50 transition">
-                    <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-blue-700 whitespace-nowrap">
+                    <td className="py-2 px-2.5 font-mono text-[11px] font-semibold text-blue-700 whitespace-nowrap">
                       {pat.record_code ? (
                         <button
                           type="button"
@@ -372,16 +372,16 @@ function PatientsContent() {
                         "—"
                       )}
                     </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">{pat.full_name}</td>
-                    <td className="py-2.5 px-3 font-mono text-slate-600">{pat.account_number || pat.account_number_masked || "—"}</td>
-                    <td className="py-2.5 px-3 font-mono tabular-nums">{pat.phone_number}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{pat.practice_name || "—"}</td>
-                    <td className="py-2.5 px-3 text-slate-500">{pat.email || "—"}</td>
-                    <td className="py-2.5 px-3 text-slate-500 font-mono tabular-nums">
+                    <td className="py-2 px-2.5 font-semibold text-slate-900">{pat.full_name}</td>
+                    <td className="py-2 px-2.5 font-mono text-[11px] text-slate-600 whitespace-nowrap">{pat.account_number || pat.account_number_masked || "—"}</td>
+                    <td className="py-2 px-2.5 font-mono text-[11px] tabular-nums whitespace-nowrap">{pat.phone_number}</td>
+                    <td className="py-2 px-2.5 text-slate-600 max-w-[140px] truncate" title={pat.practice_name || undefined}>{pat.practice_name || "—"}</td>
+                    <td className="py-2 px-2.5 text-slate-500 max-w-[150px] truncate" title={pat.email || undefined}>{pat.email || "—"}</td>
+                    <td className="py-2 px-2.5 text-slate-500 font-mono text-[11px] tabular-nums whitespace-nowrap">
                       {formatDisplayDate(pat.created_at)}
                     </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <div className="inline-flex items-center gap-1.5">
+                    <td className="py-2 px-2.5 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
                         <button
                           onClick={() => openEdit(pat)}
                           title="Edit patient"
@@ -394,14 +394,14 @@ function PatientsContent() {
                           className="px-2 py-1 border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 transition"
                         >
                           <Eye className="w-3 h-3 text-slate-500" />
-                          <span>History</span>
+                          <span>Chart</span>
                         </button>
                         <button
                           onClick={() => openInteractionModal({ patientId: pat.id })}
                           className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-medium inline-flex items-center gap-1 transition shadow-xs"
                         >
                           <PhoneCall className="w-3 h-3" />
-                          <span>Log Interaction</span>
+                          <span>Log</span>
                         </button>
                       </div>
                     </td>
@@ -440,7 +440,7 @@ function PatientsContent() {
 
       {/* PATIENT HISTORY & APPOINTMENTS MODAL */}
       {selectedPatient && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
+        <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
           <div className="w-full max-w-2xl bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden my-6">
             <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white border-b border-slate-800">
               <div>
@@ -572,7 +572,7 @@ function PatientsContent() {
 
       {/* EDIT PATIENT MODAL */}
       {editingPatient && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+        <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
           <form
             onSubmit={handleSaveEdit}
             className="w-full max-w-lg bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden"

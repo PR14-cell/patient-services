@@ -45,6 +45,9 @@ class InteractionCreate(BaseModel):
     def validate_conditional_fields(self) -> "InteractionCreate":
         if self.call_direction == "Outgoing" and not self.call_source:
             raise ValueError("Call source is mandatory when call direction is Outgoing.")
+        if not (self.notes or "").strip():
+            raise ValueError("Interaction notes cannot be blank.")
+        self.notes = self.notes.strip()
 
         outcome = self.call_outcome.strip().lower()
         if outcome == "appointment booked" and not self.appointment_date:

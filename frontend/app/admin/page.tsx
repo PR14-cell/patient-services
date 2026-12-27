@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient, apiFetchBlob } from "@/lib/api";
-import { formatDisplayDate, formatDisplayDateTime } from "@/lib/date";
+import { formatDisplayDate, formatDisplayDateTime, parseServerDate } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
@@ -135,9 +135,8 @@ interface BackupPreview {
 }
 
 function formatRelativeTime(iso?: string | null): string {
-  if (!iso) return "Never";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "Never";
+  const date = parseServerDate(iso);
+  if (!date) return "Never";
   const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
   if (diffSec < 60) return "Just now";
   const diffMin = Math.floor(diffSec / 60);
@@ -244,7 +243,7 @@ export default function AdminPage() {
   // Sync initial branding when context loads
   useEffect(() => {
     if (organizationName) setOrgFormName(organizationName);
-    if (organizationSubtitle) setOrgFormSubtitle(organizationSubtitle);
+    setOrgFormSubtitle(organizationSubtitle || "");
     setOrgFormLogo(logoUrl || null);
   }, [organizationName, organizationSubtitle, logoUrl]);
 
@@ -414,7 +413,7 @@ export default function AdminPage() {
     try {
       await updateOrganization({
         organization_name: orgFormName.trim(),
-        organization_subtitle: orgFormSubtitle.trim() || undefined,
+        organization_subtitle: orgFormSubtitle.trim(),
         logo_url: orgFormLogo || "",
       });
       setOrgSuccessMsg("Organization branding and logo updated successfully.");
@@ -433,7 +432,7 @@ export default function AdminPage() {
       if (editingId) {
         await apiClient.patch(`/practices/${editingId}`, {
           name: practiceForm.name.trim(),
-          phone: practiceForm.phone.trim() || undefined,
+          phone: practiceForm.phone.trim(),
         });
         showToast("Practice updated", "success");
       } else {
@@ -473,7 +472,7 @@ export default function AdminPage() {
       if (editingId) {
         await apiClient.patch(`/teams/${editingId}`, {
           name: teamForm.name.trim(),
-          description: teamForm.description.trim() || undefined,
+          description: teamForm.description.trim(),
         });
         showToast("Team updated", "success");
       } else {
@@ -509,8 +508,8 @@ export default function AdminPage() {
       if (editingId) {
         await apiClient.patch(`/users/${editingId}`, {
           full_name: userForm.full_name.trim(),
-          employee_code: userForm.employee_code.trim() || undefined,
-          team_id: userForm.team_id || undefined,
+          employee_code: userForm.employee_code.trim(),
+          team_id: userForm.team_id || null,
           role_names: userForm.role_names,
         });
         showToast("User updated", "success");
@@ -1143,16 +1142,16 @@ export default function AdminPage() {
 
           {/* TAB 1: PRACTICES */}
           {activeTab === "practices" && (
-            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
+            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
                     <th className="py-2.5 px-3">Practice Name</th>
-                    <th className="py-2.5 px-3">Practice Code</th>
-                    <th className="py-2.5 px-3">Phone</th>
-                    <th className="py-2.5 px-3">Timezone</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    {canManagePractices && <th className="py-2.5 px-3 text-right">Actions</th>}
+                    <th className="py-2.5 px-3 whitespace-nowrap">Practice Code</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Phone</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Timezone</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                    {canManagePractices && <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1166,9 +1165,9 @@ export default function AdminPage() {
                     practices.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3 font-semibold text-slate-900">{p.name}</td>
-                        <td className="py-2.5 px-3 font-mono text-slate-600">{p.practice_code}</td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums">{p.phone || "—"}</td>
-                        <td className="py-2.5 px-3 text-slate-500">{p.time_zone}</td>
+                        <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">{p.practice_code}</td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums whitespace-nowrap">{p.phone || "—"}</td>
+                        <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{p.time_zone}</td>
                         <td className="py-2.5 px-3">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
                             p.is_active ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"
@@ -1207,7 +1206,7 @@ export default function AdminPage() {
 
           {/* TAB 2: TEAMS */}
           {activeTab === "teams" && (
-            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
+            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
@@ -1259,26 +1258,26 @@ export default function AdminPage() {
 
           {/* TAB 3: USERS */}
           {activeTab === "users" && (
-            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-hidden">
+            <div className="bg-white rounded-md border border-slate-200 shadow-xs overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
-                    <th className="py-2.5 px-3">Full Name</th>
-                    <th className="py-2.5 px-3">Email Address</th>
-                    <th className="py-2.5 px-3">Code</th>
-                    <th className="py-2.5 px-3">Assigned Roles</th>
-                    <th className="py-2.5 px-3">Last Login</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    {canManageBrandingAndUsers && <th className="py-2.5 px-3 text-right">Actions</th>}
+                    <th className="py-2 px-2.5 whitespace-nowrap">Name</th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">Email</th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">Code</th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">Roles</th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">Last Login</th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">Status</th>
+                    {canManageBrandingAndUsers && <th className="py-2 px-2.5 text-right whitespace-nowrap">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {users.map((u) => (
-                    <tr key={u.id} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-3 font-semibold text-slate-900">{u.full_name}</td>
-                      <td className="py-2.5 px-3 text-slate-600 font-mono">{u.email}</td>
-                      <td className="py-2.5 px-3 font-mono text-slate-500">{u.employee_code || "—"}</td>
-                      <td className="py-2.5 px-3">
+                    <tr key={u.id} className="hover:bg-slate-50/70 align-middle">
+                      <td className="py-2 px-2.5 font-semibold text-slate-900 whitespace-nowrap">{u.full_name}</td>
+                      <td className="py-2 px-2.5 text-slate-600 font-mono text-[11px] max-w-[180px] truncate" title={u.email}>{u.email}</td>
+                      <td className="py-2 px-2.5 font-mono text-slate-500 text-[11px] whitespace-nowrap">{u.employee_code || "—"}</td>
+                      <td className="py-2 px-2.5 whitespace-nowrap">
                         {u.roles.map((r) => (
                           <span key={r.id} className="px-1.5 py-0.5 mr-1 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
                             {r.name}
@@ -1286,72 +1285,74 @@ export default function AdminPage() {
                         ))}
                       </td>
                       <td
-                        className="py-2.5 px-3 text-slate-500 font-mono text-[11px] tabular-nums whitespace-nowrap"
+                        className="py-2 px-2.5 text-slate-500 font-mono text-[11px] tabular-nums whitespace-nowrap"
                         title={u.last_login_at ? formatDisplayDateTime(u.last_login_at) : "Never logged in"}
                       >
                         {formatRelativeTime(u.last_login_at)}
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2 px-2.5">
                         <div className="flex items-center gap-1 flex-wrap">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${
                             u.is_active ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
                           }`}>
                             {u.is_active ? "Active" : "Inactive"}
                           </span>
                           {u.is_verified === false && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
                               Unverified
                             </span>
                           )}
                           {u.must_change_password && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
                               Temp PW
                             </span>
                           )}
                         </div>
                       </td>
                       {canManageBrandingAndUsers && (
-                        <td className="py-2.5 px-3 text-right space-x-2 whitespace-nowrap">
-                          {isAdmin && (
-                            <>
-                              <button
-                                onClick={() => handleRevokeSessions(u)}
-                                className="inline-flex items-center gap-1 text-[11px] text-amber-700 hover:underline font-medium"
-                              >
-                                <LogOut className="w-3 h-3" /> Revoke Sessions
-                              </button>
-                              <button
-                                onClick={() => setResetTargetUser(u)}
-                                className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium"
-                              >
-                                <KeyRound className="w-3 h-3" /> Reset Password
-                              </button>
-                            </>
-                          )}
-                          <button
-                            onClick={() => {
-                              setEditingId(u.id);
-                              setUserForm({
-                                email: u.email,
-                                full_name: u.full_name,
-                                employee_code: u.employee_code || "",
-                                team_id: u.team_id || "",
-                                role_names: u.roles.map((r) => r.name),
-                                password: "",
-                              });
-                              setError(null);
-                              setModalType("user");
-                            }}
-                            className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
-                          >
-                            <Pencil className="w-3 h-3" /> Edit
-                          </button>
-                          <button
-                            onClick={() => handleToggleUser(u)}
-                            className={`text-[11px] font-medium ${u.is_active ? "text-red-600 hover:underline" : "text-emerald-700 hover:underline"}`}
-                          >
-                            {u.is_active ? "Deactivate" : "Activate"}
-                          </button>
+                        <td className="py-2 px-2.5 text-right">
+                          <div className="inline-flex items-center justify-end flex-wrap gap-x-2.5 gap-y-1">
+                            {isAdmin && (
+                              <>
+                                <button
+                                  onClick={() => handleRevokeSessions(u)}
+                                  className="inline-flex items-center gap-1 text-[11px] text-amber-700 hover:underline font-medium whitespace-nowrap"
+                                >
+                                  <LogOut className="w-3 h-3" /> Revoke
+                                </button>
+                                <button
+                                  onClick={() => setResetTargetUser(u)}
+                                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium whitespace-nowrap"
+                                >
+                                  <KeyRound className="w-3 h-3" /> Reset PW
+                                </button>
+                              </>
+                            )}
+                            <button
+                              onClick={() => {
+                                setEditingId(u.id);
+                                setUserForm({
+                                  email: u.email,
+                                  full_name: u.full_name,
+                                  employee_code: u.employee_code || "",
+                                  team_id: u.team_id || "",
+                                  role_names: u.roles.map((r) => r.name),
+                                  password: "",
+                                });
+                                setError(null);
+                                setModalType("user");
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                            >
+                              <Pencil className="w-3 h-3" /> Edit
+                            </button>
+                            <button
+                              onClick={() => handleToggleUser(u)}
+                              className={`text-[11px] font-medium whitespace-nowrap ${u.is_active ? "text-red-600 hover:underline" : "text-emerald-700 hover:underline"}`}
+                            >
+                              {u.is_active ? "Deactivate" : "Activate"}
+                            </button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -1440,12 +1441,12 @@ export default function AdminPage() {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="bg-slate-50 text-slate-600 font-medium text-[11px] border-b border-slate-200">
-                      <th className="py-2.5 px-3 whitespace-nowrap">Title</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Scope</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Category</th>
-                      <th className="py-2.5 px-3 min-w-[200px]">Content</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
-                      {isAdmin && <th className="py-2.5 px-3 text-right whitespace-nowrap w-32">Actions</th>}
+                      <th className="py-2 px-2.5 w-36">Title</th>
+                      <th className="py-2 px-2.5 whitespace-nowrap">Scope</th>
+                      <th className="py-2 px-2.5 whitespace-nowrap">Category</th>
+                      <th className="py-2 px-2.5 min-w-[140px]">Content</th>
+                      <th className="py-2 px-2.5 whitespace-nowrap">Status</th>
+                      {isAdmin && <th className="py-2 px-2.5 text-right whitespace-nowrap w-28">Actions</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1458,9 +1459,9 @@ export default function AdminPage() {
                     ) : (
                       noteTemplates.map((tpl) => (
                         <tr key={tpl.id} className="hover:bg-slate-50/70 align-top">
-                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">{tpl.title}</td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                          <td className="py-2 px-2.5 font-semibold text-slate-900 break-words">{tpl.title}</td>
+                          <td className="py-2 px-2.5 whitespace-nowrap">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
                               tpl.is_global
                                 ? "bg-slate-100 text-slate-700 border-slate-200"
                                 : "bg-blue-50 text-blue-700 border-blue-200"
@@ -1468,18 +1469,18 @@ export default function AdminPage() {
                               {tpl.is_global ? "Global" : (tpl.owner_name || "Personal")}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{tpl.category}</td>
-                          <td className="py-2.5 px-3 text-slate-600 whitespace-normal break-words max-w-md">{tpl.content}</td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                          <td className="py-2 px-2.5 text-slate-600 whitespace-nowrap">{tpl.category}</td>
+                          <td className="py-2 px-2.5 text-slate-600 whitespace-normal break-words max-w-[260px]">{tpl.content}</td>
+                          <td className="py-2 px-2.5 whitespace-nowrap">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
                               tpl.is_active ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"
                             }`}>
                               {tpl.is_active ? "Active" : "Inactive"}
                             </span>
                           </td>
                           {isAdmin && (
-                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-3">
+                            <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
                                 <button
                                   onClick={() => {
                                     setEditingId(tpl.id);
@@ -1599,10 +1600,10 @@ export default function AdminPage() {
                                   {entries.map(([k, v]) => (
                                     <span
                                       key={k}
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-mono break-all"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-mono break-words max-w-[260px]"
                                     >
-                                      <span className="text-slate-500">{k}:</span>
-                                      <span>{typeof v === "object" ? JSON.stringify(v) : String(v)}</span>
+                                      <span className="text-slate-500 shrink-0">{k}:</span>
+                                      <span className="break-words min-w-0">{typeof v === "object" ? JSON.stringify(v) : String(v)}</span>
                                     </span>
                                   ))}
                                 </div>

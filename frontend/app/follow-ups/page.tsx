@@ -184,10 +184,10 @@ function FollowUpsContent() {
 
       {/* TAB BAR & FILTERS */}
       <div className="bg-white p-3 rounded-md border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-md text-xs font-medium">
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-md text-xs font-medium shrink-0 overflow-x-auto">
           <button
             onClick={() => setActiveTab("all")}
-            className={`px-3 py-1.5 rounded-sm transition cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-sm transition cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === "all" ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900"
             }`}
           >
@@ -195,7 +195,7 @@ function FollowUpsContent() {
           </button>
           <button
             onClick={() => setActiveTab("overdue")}
-            className={`px-3 py-1.5 rounded-sm transition cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-sm transition cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === "overdue" ? "bg-red-600 text-white shadow-xs font-semibold" : "text-red-600 hover:text-red-700 font-medium"
             }`}
           >
@@ -203,7 +203,7 @@ function FollowUpsContent() {
           </button>
           <button
             onClick={() => setActiveTab("due_today")}
-            className={`px-3 py-1.5 rounded-sm transition cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-sm transition cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === "due_today" ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900"
             }`}
           >
@@ -211,7 +211,7 @@ function FollowUpsContent() {
           </button>
           <button
             onClick={() => setActiveTab("upcoming")}
-            className={`px-3 py-1.5 rounded-sm transition cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-sm transition cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === "upcoming" ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900"
             }`}
           >
@@ -228,14 +228,14 @@ function FollowUpsContent() {
               placeholder="Search name, phone, account..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full sm:w-64 pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 transition"
+              className="w-full sm:w-52 pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 transition"
             />
           </div>
 
           <select
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-slate-900"
+            className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-slate-900 whitespace-nowrap shrink-0"
           >
             <option value="all">All priorities</option>
             <option value="High">High priority</option>

@@ -3,12 +3,28 @@
  * Uses ISO YYYY-MM-DD for dates and YYYY-MM-DD HH:mm for timestamps.
  */
 
+function _parseDate(input: string | Date): Date {
+  if (input instanceof Date) return input;
+  const trimmed = input.trim();
+  // Treat timezone-naive ISO timestamps from the backend as UTC
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(trimmed)) {
+    return new Date(`${trimmed.replace(" ", "T")}Z`);
+  }
+  return new Date(trimmed);
+}
+
+export function parseServerDate(input?: string | Date | null): Date | null {
+  if (!input) return null;
+  const d = _parseDate(input);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function formatDisplayDate(input?: string | Date | null): string {
   if (!input) return "—";
   if (typeof input === "string") {
     const trimmed = input.trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-    const d = new Date(trimmed);
+    const d = _parseDate(trimmed);
     if (Number.isNaN(d.getTime())) return trimmed;
     return _toIsoDate(d);
   }
@@ -18,7 +34,7 @@ export function formatDisplayDate(input?: string | Date | null): string {
 
 export function formatDisplayDateTime(input?: string | Date | null): string {
   if (!input) return "—";
-  const d = typeof input === "string" ? new Date(input) : input;
+  const d = _parseDate(input);
   if (Number.isNaN(d.getTime())) return typeof input === "string" ? input : "—";
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");

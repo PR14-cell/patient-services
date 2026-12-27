@@ -1,7 +1,7 @@
 from datetime import datetime
 import uuid
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 
 
 class RoleSummary(BaseModel):
@@ -18,6 +18,14 @@ class UserBase(BaseModel):
     employee_code: Optional[str] = None
     team_id: Optional[uuid.UUID] = None
 
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("Full name cannot be blank.")
+        return cleaned
+
 
 class UserCreate(UserBase):
     password: str
@@ -30,6 +38,16 @@ class UserUpdate(BaseModel):
     team_id: Optional[uuid.UUID] = None
     is_active: Optional[bool] = None
     role_names: Optional[List[str]] = None
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_update_full_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Full name cannot be blank.")
+        return cleaned
 
 
 class UserRead(UserBase):

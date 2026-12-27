@@ -415,20 +415,20 @@ async def update_patient(
         patient.phone_number_bindex = phone_bindex
         patient.phone_number_last4 = phone_last4
         updated_fields.append("phone_number")
-    if patient_in.email is not None:
+    if "email" in patient_in.model_fields_set:
         patient.email = patient_in.email
         updated_fields.append("email")
-    if patient_in.address is not None:
-        patient.address = patient_in.address.strip() or None
+    if "address" in patient_in.model_fields_set:
+        patient.address = patient_in.address.strip() if patient_in.address and patient_in.address.strip() else None
         updated_fields.append("address")
-    if patient_in.city is not None:
-        patient.city = patient_in.city.strip() or None
+    if "city" in patient_in.model_fields_set:
+        patient.city = patient_in.city.strip() if patient_in.city and patient_in.city.strip() else None
         updated_fields.append("city")
-    if patient_in.state is not None:
-        patient.state = patient_in.state.strip() or None
+    if "state" in patient_in.model_fields_set:
+        patient.state = patient_in.state.strip() if patient_in.state and patient_in.state.strip() else None
         updated_fields.append("state")
-    if patient_in.zip_code is not None:
-        patient.zip_code = patient_in.zip_code.strip() or None
+    if "zip_code" in patient_in.model_fields_set:
+        patient.zip_code = patient_in.zip_code.strip() if patient_in.zip_code and patient_in.zip_code.strip() else None
         updated_fields.append("zip_code")
     if patient_in.account_number is not None:
         raw_acc = patient_in.account_number.strip()

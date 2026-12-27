@@ -28,7 +28,7 @@ interface Team {
 }
 
 export default function ReportsPage() {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const canExportAll = hasPermission("reports:export");
   const { currentWorkDate } = useOrganization();
   const [startDate, setStartDate] = useState(currentWorkDate);
@@ -49,6 +49,7 @@ export default function ReportsPage() {
   }, [currentWorkDate]);
 
   useEffect(() => {
+    if (!user) return;
     // Include inactive practices so historical records remain filterable
     apiClient.get<Practice[]>("/practices?include_inactive=true").then(setPractices).catch((err: any) => {
       showToast(err?.message || "Failed to load practices", "error");
@@ -58,7 +59,7 @@ export default function ReportsPage() {
         showToast(err?.message || "Failed to load teams", "error");
       });
     }
-  }, [canExportAll]);
+  }, [user, canExportAll]);
 
   const handleDownload = async (type: "interactions" | "production", format: "xlsx" | "csv" = "xlsx") => {
     const key = `${type}_${format}`;

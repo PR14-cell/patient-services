@@ -8,7 +8,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_client_ip
+from app.api.deps import ensure_utc, get_client_ip
 from app.api.v1.endpoints.auth import _resolve_base_url
 from app.core.security import hash_password, hash_session_token, validate_password_strength
 from app.db.session import get_db
@@ -44,11 +44,11 @@ def _to_user_read(u: User) -> UserRead:
         is_verified=u.is_verified,
         must_change_password=u.must_change_password,
         mfa_enabled=u.mfa_enabled,
-        last_login_at=u.last_login_at,
+        last_login_at=ensure_utc(u.last_login_at),
         roles=roles_summary,
         permissions=perms,
-        created_at=u.created_at,
-        updated_at=u.updated_at,
+        created_at=ensure_utc(u.created_at),
+        updated_at=ensure_utc(u.updated_at),
     )
 
 
@@ -191,9 +191,9 @@ async def update_user(
 
     if user_in.full_name is not None:
         user.full_name = user_in.full_name.strip()
-    if user_in.employee_code is not None:
-        user.employee_code = user_in.employee_code.strip()
-    if user_in.team_id is not None:
+    if "employee_code" in user_in.model_fields_set:
+        user.employee_code = user_in.employee_code.strip() if user_in.employee_code and user_in.employee_code.strip() else None
+    if "team_id" in user_in.model_fields_set:
         user.team_id = user_in.team_id
 
     deactivated = False

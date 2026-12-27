@@ -78,9 +78,9 @@ async def update_team(
 
     if team_in.name is not None:
         team.name = team_in.name.strip()
-    if team_in.description is not None:
-        team.description = team_in.description.strip() or None
-    if team_in.lead_user_id is not None:
+    if "description" in team_in.model_fields_set:
+        team.description = team_in.description.strip() if team_in.description and team_in.description.strip() else None
+    if "lead_user_id" in team_in.model_fields_set:
         team.lead_user_id = team_in.lead_user_id
     if team_in.is_active is not None:
         team.is_active = team_in.is_active

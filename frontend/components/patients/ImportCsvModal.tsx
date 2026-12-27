@@ -69,12 +69,13 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess }: ImportCsvModalPro
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     setFileName(file.name);
     setValidationErrors([]);
     const reader = new FileReader();
     reader.onload = () => {
-      const text = String(reader.result || "").trim();
+      const text = String(reader.result || "").replace(/^\uFEFF/, "").trim();
       const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
       if (lines.length < 2) {
         setValidationErrors([{ row: 0, error: "CSV must include a header row and at least one data row." }]);
@@ -139,7 +140,7 @@ export function ImportCsvModal({ isOpen, onClose, onSuccess }: ImportCsvModalPro
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
+    <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
       <div className="w-full max-w-2xl bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden my-6">
         <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
           <div className="flex items-center gap-2">

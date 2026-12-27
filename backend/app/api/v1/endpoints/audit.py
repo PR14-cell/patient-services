@@ -11,6 +11,7 @@ from app.api.deps import get_client_ip
 from app.core.security import sanitize_for_spreadsheet
 from app.db.session import get_db
 from app.models.audit import AuditLog
+from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
 from app.models.user import User
 from app.permissions.rbac import require_permission
@@ -82,7 +83,12 @@ async def get_audit_logs(
             await db.execute(select(Patient.id).where(Patient.record_code.ilike(term, escape="\\")))
         ).scalars().all()
         if matched_pids:
-            conds.append(AuditLog.entity_id.in_([str(pid) for pid in matched_pids]))
+            entity_ids = [str(pid) for pid in matched_pids]
+            int_ids = (
+                await db.execute(select(PatientInteraction.id).where(PatientInteraction.patient_id.in_(matched_pids)))
+            ).scalars().all()
+            entity_ids.extend(str(iid) for iid in int_ids)
+            conds.append(AuditLog.entity_id.in_(entity_ids))
         stmt = stmt.where(or_(*conds))
     if action and action.strip():
         stmt = stmt.where(AuditLog.action.ilike(f"%{_escape_like(action.strip())}%", escape="\\"))
@@ -144,7 +150,12 @@ async def export_audit_logs_csv(
             await db.execute(select(Patient.id).where(Patient.record_code.ilike(term, escape="\\")))
         ).scalars().all()
         if matched_pids:
-            conds.append(AuditLog.entity_id.in_([str(pid) for pid in matched_pids]))
+            entity_ids = [str(pid) for pid in matched_pids]
+            int_ids = (
+                await db.execute(select(PatientInteraction.id).where(PatientInteraction.patient_id.in_(matched_pids)))
+            ).scalars().all()
+            entity_ids.extend(str(iid) for iid in int_ids)
+            conds.append(AuditLog.entity_id.in_(entity_ids))
         stmt = stmt.where(or_(*conds))
     if action and action.strip():
         stmt = stmt.where(AuditLog.action.ilike(f"%{_escape_like(action.strip())}%", escape="\\"))

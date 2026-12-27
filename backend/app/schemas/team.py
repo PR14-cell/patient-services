@@ -1,7 +1,7 @@
 from datetime import datetime
 import uuid
 from typing import Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class TeamBase(BaseModel):
@@ -9,6 +9,14 @@ class TeamBase(BaseModel):
     description: Optional[str] = None
     lead_user_id: Optional[uuid.UUID] = None
     is_active: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("Team name cannot be blank.")
+        return cleaned
 
 
 class TeamCreate(TeamBase):
@@ -20,6 +28,16 @@ class TeamUpdate(BaseModel):
     description: Optional[str] = None
     lead_user_id: Optional[uuid.UUID] = None
     is_active: Optional[bool] = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_update_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Team name cannot be blank.")
+        return cleaned
 
 
 class TeamRead(TeamBase):

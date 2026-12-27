@@ -24,6 +24,14 @@ class PatientBase(BaseModel):
                     data[k] = None
         return data
 
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("Full name is required.")
+        return cleaned
+
     @field_validator("phone_number")
     @classmethod
     def validate_phone(cls, v: str) -> str:
@@ -48,6 +56,16 @@ class PatientUpdate(BaseModel):
     zip_code: Optional[str] = None
     account_number: Optional[str] = None
     is_active: Optional[bool] = None
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_update_full_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Full name cannot be blank.")
+        return cleaned
 
     @model_validator(mode="before")
     @classmethod

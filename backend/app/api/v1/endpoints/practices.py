@@ -94,12 +94,12 @@ async def update_practice(
 
     if practice_in.name is not None:
         practice.name = practice_in.name.strip()
-    if practice_in.contact_person is not None:
-        practice.contact_person = practice_in.contact_person.strip() or None
-    if practice_in.phone is not None:
-        practice.phone = practice_in.phone.strip() or None
-    if practice_in.email is not None:
-        practice.email = practice_in.email.strip() or None
+    if "contact_person" in practice_in.model_fields_set:
+        practice.contact_person = practice_in.contact_person.strip() if practice_in.contact_person and practice_in.contact_person.strip() else None
+    if "phone" in practice_in.model_fields_set:
+        practice.phone = practice_in.phone.strip() if practice_in.phone and practice_in.phone.strip() else None
+    if "email" in practice_in.model_fields_set:
+        practice.email = practice_in.email.strip() if practice_in.email and practice_in.email.strip() else None
     if practice_in.is_active is not None:
         practice.is_active = practice_in.is_active
 

@@ -51,6 +51,9 @@ async def execute_initial_setup(setup_in: InitialSetupRequest, db: AsyncSession 
             detail="System is already configured. First-time setup is permanently locked.",
         )
 
+    if not setup_in.full_name.strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Administrator full name is required.")
+
     valid, err_msg = validate_password_strength(setup_in.password)
     if not valid:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err_msg)
