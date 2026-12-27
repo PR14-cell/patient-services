@@ -181,6 +181,14 @@ async def update_user(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
+    caller_is_admin = any(r.name.lower() == "admin" for r in current_user.roles)
+    target_is_admin = any(r.name.lower() == "admin" for r in user.roles)
+    if target_is_admin and not caller_is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can modify an administrator account.",
+        )
+
     if user_in.full_name is not None:
         user.full_name = user_in.full_name.strip()
     if user_in.employee_code is not None:

@@ -3,7 +3,7 @@ from typing import Callable, Set
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_client_ip, get_current_active_user
 from app.db.session import get_db
 from app.models.user import User
 
@@ -40,7 +40,7 @@ def require_permission(required_perm: str) -> Callable:
             try:
                 from app.services.audit_service import record_audit_event
                 req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
-                ip = request.client.host if request.client else None
+                ip = get_client_ip(request)
                 await record_audit_event(
                     db=db,
                     action="UNAUTHORIZED_API_ACCESS_DENIED",

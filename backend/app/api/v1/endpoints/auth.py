@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
 import hmac
 import logging
+import re
 import secrets
 import uuid
+from urllib.parse import urlparse
 from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
@@ -115,16 +117,43 @@ async def get_email_features(db: AsyncSession = Depends(get_db)):
     }
 
 
+_SAFE_FWD_HOST_RE = re.compile(r"^(\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(:\d{1,5})?$")
+
+
+def _is_trusted_origin(origin: str, request: Request) -> bool:
+    """Validates Origin against configured CORS allowlist, regex, or the request's own Host."""
+    try:
+        parsed = urlparse(origin)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    clean_origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    allowed_origins = settings.CORS_ORIGINS if isinstance(settings.CORS_ORIGINS, list) else [settings.CORS_ORIGINS]
+    if any(clean_origin.lower() == str(o).rstrip("/").lower() for o in allowed_origins if o):
+        return True
+    if settings.CORS_ORIGIN_REGEX:
+        try:
+            if re.match(settings.CORS_ORIGIN_REGEX, clean_origin):
+                return True
+        except re.error:
+            pass
+    req_host = (request.headers.get("Host") or "").strip().lower()
+    if req_host and parsed.netloc.lower() == req_host:
+        return True
+    return False
+
+
 def _resolve_base_url(request: Request, configured_base_url: str) -> str:
     if configured_base_url:
         return configured_base_url.rstrip("/")
-    origin = request.headers.get("Origin")
-    if origin and (origin.startswith("http://") or origin.startswith("https://")):
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin and _is_trusted_origin(origin, request):
         return origin.rstrip("/")
     peer_ip = request.client.host if request.client else ""
     if peer_ip and _is_trusted_proxy(peer_ip):
         fwd_host = request.headers.get("X-Forwarded-Host", "").split(",")[0].strip()
-        if fwd_host:
+        if fwd_host and _SAFE_FWD_HOST_RE.match(fwd_host):
             fwd_proto = request.headers.get("X-Forwarded-Proto", "https").split(",")[0].strip().lower()
             if fwd_proto not in ("http", "https"):
                 fwd_proto = "https"

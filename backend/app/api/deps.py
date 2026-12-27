@@ -213,7 +213,8 @@ async def get_current_user(
     if (now - last_active > inactivity_threshold) and not is_unlock_or_logout:
         user_session.is_locked = True
         user_session.locked_at = now
-        await db.flush()
+        # Commit explicitly because raising HTTPException triggers rollback in get_db()
+        await db.commit()
         request.state.current_user = user
         request.state.current_session = user_session
         raise HTTPException(
@@ -233,9 +234,9 @@ async def get_current_user(
             "/auth/logout",
             "/auth/lock",
             "/auth/unlock",
-            "/organization",
         )
-        if not any(req_path.endswith(suffix) for suffix in allowed_suffixes):
+        is_allowed_org_read = request.method == "GET" and req_path.endswith("/organization")
+        if not is_allowed_org_read and not any(req_path.endswith(suffix) for suffix in allowed_suffixes):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Password change required before accessing this resource.",
