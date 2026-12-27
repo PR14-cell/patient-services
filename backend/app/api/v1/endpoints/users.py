@@ -97,6 +97,10 @@ async def create_user(
     if len(role_objs) != len(requested_roles):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="One or more requested roles do not exist.")
 
+    smtp_cfg = await get_effective_smtp_config(db)
+    smtp_ready = is_smtp_ready(smtp_cfg)
+    require_verification = smtp_ready and smtp_cfg.enable_email_verification
+
     new_user = User(
         email=clean_email,
         full_name=user_in.full_name.strip(),
@@ -104,7 +108,8 @@ async def create_user(
         employee_code=user_in.employee_code,
         team_id=user_in.team_id,
         is_active=True,
-        is_verified=True,
+        is_verified=not require_verification,
+        must_change_password=True,
         roles=list(role_objs),
     )
     db.add(new_user)
@@ -123,13 +128,11 @@ async def create_user(
     await db.commit()
 
     # Best-effort welcome & email verification link when SMTP is configured
-    smtp_cfg = await get_effective_smtp_config(db)
-    if is_smtp_ready(smtp_cfg):
+    if smtp_ready:
         base_url = smtp_cfg.app_base_url or (request.headers.get("Origin") or str(request.base_url)).rstrip("/")
-        if smtp_cfg.enable_email_verification:
+        if require_verification:
             now = datetime.now(timezone.utc)
             verify_raw = secrets.token_urlsafe(32)
-            new_user.is_verified = False
             db.add(
                 EmailVerificationToken(
                     user_id=new_user.id,

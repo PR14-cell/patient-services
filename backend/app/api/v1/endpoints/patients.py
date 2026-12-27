@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_client_ip, get_current_active_user
-from app.core.security import compute_blind_index, encrypt_field, normalize_phone_number
+from app.core.security import compute_blind_index, encrypt_field_versioned, normalize_phone_number
 from app.db.session import get_db
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
@@ -283,7 +283,7 @@ async def create_patient(
     last4_acc = None
     if patient_in.account_number and patient_in.account_number.strip():
         raw_acc = patient_in.account_number.strip()
-        enc_acc = encrypt_field(raw_acc)
+        enc_acc = encrypt_field_versioned(raw_acc)
         bindex_acc = compute_blind_index(raw_acc)
         last4_acc = raw_acc[-4:] if len(raw_acc) >= 4 else raw_acc
 
@@ -394,7 +394,7 @@ async def update_patient(
     if patient_in.account_number is not None:
         raw_acc = patient_in.account_number.strip()
         if raw_acc:
-            patient.account_number_encrypted = encrypt_field(raw_acc)
+            patient.account_number_encrypted = encrypt_field_versioned(raw_acc)
             patient.account_number_bindex = compute_blind_index(raw_acc)
             patient.account_number_last4 = raw_acc[-4:] if len(raw_acc) >= 4 else raw_acc
         else:
@@ -483,7 +483,7 @@ async def import_patients_csv(
                 phone_number_last4=phone_last4,
                 email=(str(row.get("email") or "").strip() or None),
                 address=(str(row.get("address") or "").strip() or None),
-                account_number_encrypted=encrypt_field(acc_raw) if acc_raw else None,
+                account_number_encrypted=encrypt_field_versioned(acc_raw) if acc_raw else None,
                 account_number_bindex=bindex,
                 account_number_last4=(acc_raw[-4:] if len(acc_raw) >= 4 else acc_raw) if acc_raw else None,
                 is_active=True,

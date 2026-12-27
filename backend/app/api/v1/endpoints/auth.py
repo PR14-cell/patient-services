@@ -175,6 +175,43 @@ async def _issue_session_and_cookies(
     )
 
 
+async def _send_verification_link_for_user(
+    db: AsyncSession,
+    user: User,
+    request: Request,
+    smtp_cfg,
+    ip: str,
+) -> None:
+    """Rate-limited helper that sends a fresh 24-hour email verification link."""
+    bucket = f"verify_resend:{user.email.lower().strip()}"
+    allowed, _ = await check_login_rate_limit(db, bucket, ip)
+    if not allowed:
+        return
+    await record_login_attempt(db, bucket, ip, is_successful=False, failure_reason="verification_link_sent")
+    now = datetime.now(timezone.utc)
+    raw_token = secrets.token_urlsafe(32)
+    await db.execute(
+        update(EmailVerificationToken)
+        .where(EmailVerificationToken.user_id == user.id, EmailVerificationToken.used_at.is_(None))
+        .values(used_at=now)
+    )
+    db.add(
+        EmailVerificationToken(
+            user_id=user.id,
+            token_hash=hash_session_token(raw_token),
+            expires_at=now + timedelta(hours=24),
+            created_at=now,
+        )
+    )
+    await db.commit()
+    base_url = _resolve_base_url(request, smtp_cfg.app_base_url)
+    verify_url = f"{base_url}/verify-email?token={raw_token}"
+    try:
+        await send_email_verification_email(db, user.email, user.full_name, verify_url)
+    except Exception as exc:
+        logger.error("Failed to send verification email during login: %s", exc.__class__.__name__)
+
+
 async def _create_and_send_otp(
     db: AsyncSession,
     user: User,
@@ -291,9 +328,19 @@ async def login(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated. Contact management.")
 
-    # If Gmail/SMTP login OTP is enabled, issue a 6-digit email challenge before creating a session
     smtp_cfg = await get_effective_smtp_config(db)
-    if is_smtp_ready(smtp_cfg) and smtp_cfg.enable_login_otp:
+    smtp_ready = is_smtp_ready(smtp_cfg)
+
+    # Require email verification BEFORE sending any login OTP or issuing a session
+    if smtp_ready and smtp_cfg.enable_email_verification and not user.is_verified:
+        await _send_verification_link_for_user(db, user, request, smtp_cfg, ip)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before signing in. A verification link has been sent to your email.",
+        )
+
+    # If Gmail/SMTP login OTP is enabled, issue a 6-digit email challenge before creating a session
+    if smtp_ready and smtp_cfg.enable_login_otp:
         await _create_and_send_otp(db, user, ip)
         return LoginResponse(
             status="otp_required",
@@ -335,6 +382,13 @@ async def verify_login_otp(
         await record_login_attempt(db, f"otp:{clean_email}", ip, is_successful=False, failure_reason="Invalid OTP user")
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired verification code.")
+
+    smtp_cfg = await get_effective_smtp_config(db)
+    if is_smtp_ready(smtp_cfg) and smtp_cfg.enable_email_verification and not user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before signing in.",
+        )
 
     challenge = (
         await db.execute(
@@ -393,6 +447,12 @@ async def resend_login_otp(
     smtp_cfg = await get_effective_smtp_config(db)
     if not (is_smtp_ready(smtp_cfg) and smtp_cfg.enable_login_otp):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email OTP is not enabled.")
+    if smtp_cfg.enable_email_verification and not user.is_verified:
+        await _send_verification_link_for_user(db, user, request, smtp_cfg, ip)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before requesting a login code.",
+        )
 
     await _create_and_send_otp(db, user, ip)
     return {"status": "sent", "message": "A new verification code has been sent to your email."}
