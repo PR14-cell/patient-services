@@ -16,6 +16,7 @@ interface FollowUpTask {
   patient_record_code?: string | null;
   patient_name?: string;
   patient_phone?: string;
+  patient_account_number?: string | null;
   patient_account_masked?: string;
   practice_id: string;
   assigned_user_id?: string;
@@ -128,6 +129,7 @@ function FollowUpsContent() {
       !q ||
       (item.patient_name && item.patient_name.toLowerCase().includes(q)) ||
       (item.patient_phone && item.patient_phone.includes(searchTerm)) ||
+      (item.patient_account_number && item.patient_account_number.toLowerCase().includes(q)) ||
       (item.patient_account_masked && item.patient_account_masked.toLowerCase().includes(q));
     const matchesPriority = priorityFilter === "all" || item.priority === priorityFilter;
     return matchesSearch && matchesPriority;
@@ -277,9 +279,9 @@ function FollowUpsContent() {
                         Overdue
                       </span>
                     )}
-                    {task.patient_account_masked && (
+                    {(task.patient_account_number || task.patient_account_masked) && (
                       <span className="text-[10px] font-mono px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded border border-slate-200">
-                        {task.patient_account_masked}
+                        {task.patient_account_number || task.patient_account_masked}
                       </span>
                     )}
                     <span

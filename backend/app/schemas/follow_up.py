@@ -23,6 +23,7 @@ class FollowUpTaskRead(BaseModel):
     patient_record_code: Optional[str] = None
     patient_name: Optional[str] = None
     patient_phone: Optional[str] = None
+    patient_account_number: Optional[str] = None
     patient_account_masked: Optional[str] = None
     practice_id: uuid.UUID
     assigned_user_id: uuid.UUID

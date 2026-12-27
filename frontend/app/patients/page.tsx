@@ -32,9 +32,16 @@ interface Patient {
   city?: string;
   state?: string;
   zip_code?: string;
+  account_number?: string | null;
   account_number_masked?: string;
   is_active: boolean;
   created_at: string;
+}
+
+interface PracticeOption {
+  id: string;
+  name: string;
+  practice_code: string;
 }
 
 interface InteractionHistoryItem {
@@ -84,7 +91,15 @@ function PatientsContent() {
 
   // Edit patient modal
   const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
-  const [editForm, setEditForm] = useState({ full_name: "", phone_number: "", email: "", address: "" });
+  const [practices, setPractices] = useState<PracticeOption[]>([]);
+  const [editForm, setEditForm] = useState({
+    full_name: "",
+    phone_number: "",
+    account_number: "",
+    practice_id: "",
+    email: "",
+    address: "",
+  });
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // CSV Import modal
@@ -200,9 +215,17 @@ function PatientsContent() {
     setEditForm({
       full_name: pat.full_name,
       phone_number: pat.phone_number,
+      account_number: pat.account_number || "",
+      practice_id: pat.practice_id || "",
       email: pat.email || "",
       address: pat.address || "",
     });
+    if (practices.length === 0) {
+      apiClient
+        .get<PracticeOption[]>("/practices")
+        .then((list) => setPractices(list || []))
+        .catch((err: any) => showToast(err?.message || "Failed to load facilities", "error"));
+    }
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -210,14 +233,19 @@ function PatientsContent() {
     if (!editingPatient) return;
     setIsSavingEdit(true);
     try {
-      await apiClient.patch(`/patients/${editingPatient.id}`, {
+      const updated = await apiClient.patch<Patient>(`/patients/${editingPatient.id}`, {
         full_name: editForm.full_name.trim(),
         phone_number: editForm.phone_number.trim(),
+        account_number: editForm.account_number.trim(),
+        practice_id: editForm.practice_id || undefined,
         email: editForm.email.trim() || undefined,
         address: editForm.address.trim() || undefined,
       });
       showToast("Patient updated", "success");
       setEditingPatient(null);
+      if (selectedPatient && selectedPatient.id === updated.id) {
+        setSelectedPatient(updated);
+      }
       loadPatients(searchTerm, offset);
     } catch (err: any) {
       showToast(err?.message || "Failed to update patient", "error");
@@ -345,7 +373,7 @@ function PatientsContent() {
                       )}
                     </td>
                     <td className="py-2.5 px-3 font-semibold text-slate-900">{pat.full_name}</td>
-                    <td className="py-2.5 px-3 font-mono text-slate-600">{pat.account_number_masked || "—"}</td>
+                    <td className="py-2.5 px-3 font-mono text-slate-600">{pat.account_number || pat.account_number_masked || "—"}</td>
                     <td className="py-2.5 px-3 font-mono tabular-nums">{pat.phone_number}</td>
                     <td className="py-2.5 px-3 text-slate-600">{pat.practice_name || "—"}</td>
                     <td className="py-2.5 px-3 text-slate-500">{pat.email || "—"}</td>
@@ -426,15 +454,26 @@ function PatientsContent() {
                 </h3>
                 <p className="text-[11px] text-slate-400 font-mono tabular-nums">
                   {selectedPatient.phone_number}{" "}
-                  {selectedPatient.account_number_masked && `• ${selectedPatient.account_number_masked}`}
+                  {(selectedPatient.account_number || selectedPatient.account_number_masked) &&
+                    `• ${selectedPatient.account_number || selectedPatient.account_number_masked}`}
                 </p>
               </div>
-              <button
-                onClick={() => setSelectedPatient(null)}
-                className="w-7 h-7 rounded-md hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openEdit(selectedPatient)}
+                  className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>Edit Patient</span>
+                </button>
+                <button
+                  onClick={() => setSelectedPatient(null)}
+                  className="w-7 h-7 rounded-md hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="flex border-b border-slate-200 bg-slate-50 px-4 text-xs">
@@ -536,15 +575,22 @@ function PatientsContent() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-md bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden"
+            className="w-full max-w-lg bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden"
           >
             <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
-              <h3 className="font-semibold text-xs">Edit Patient</h3>
+              <h3 className="font-semibold text-xs flex items-center gap-2">
+                <span>Edit Patient</span>
+                {editingPatient.record_code && (
+                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-blue-300 border border-slate-700">
+                    {editingPatient.record_code}
+                  </span>
+                )}
+              </h3>
               <button type="button" onClick={() => setEditingPatient(null)} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 space-y-3 text-xs">
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <label className="font-medium block mb-1">Full Name *</label>
                 <input
@@ -556,7 +602,7 @@ function PatientsContent() {
                 />
               </div>
               <div>
-                <label className="font-medium block mb-1">Phone *</label>
+                <label className="font-medium block mb-1">Phone Number *</label>
                 <input
                   required
                   type="text"
@@ -566,7 +612,37 @@ function PatientsContent() {
                 />
               </div>
               <div>
-                <label className="font-medium block mb-1">Email</label>
+                <label className="font-medium block mb-1">Account Number (Optional)</label>
+                <input
+                  type="text"
+                  value={editForm.account_number}
+                  onChange={(e) => setEditForm({ ...editForm, account_number: e.target.value })}
+                  placeholder="e.g. ACC-88902"
+                  className="w-full p-1.5 border border-slate-300 rounded-md font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium block mb-1">Practice / Facility *</label>
+                <select
+                  required
+                  value={editForm.practice_id}
+                  onChange={(e) => setEditForm({ ...editForm, practice_id: e.target.value })}
+                  className="w-full p-1.5 border border-slate-300 rounded-md bg-white"
+                >
+                  {practices.length === 0 && editingPatient.practice_id && (
+                    <option value={editingPatient.practice_id}>
+                      {editingPatient.practice_name || "Current facility"}
+                    </option>
+                  )}
+                  {practices.map((pr) => (
+                    <option key={pr.id} value={pr.id}>
+                      {pr.name} ({pr.practice_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="font-medium block mb-1">Email (Optional)</label>
                 <input
                   type="email"
                   value={editForm.email}
@@ -575,7 +651,7 @@ function PatientsContent() {
                 />
               </div>
               <div>
-                <label className="font-medium block mb-1">Address</label>
+                <label className="font-medium block mb-1">Address (Optional)</label>
                 <input
                   type="text"
                   value={editForm.address}

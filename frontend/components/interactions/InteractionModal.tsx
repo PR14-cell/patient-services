@@ -50,6 +50,7 @@ interface PatientLookupResult {
   phone_number: string;
   email?: string;
   address?: string;
+  account_number?: string | null;
   account_number_masked?: string;
   open_follow_ups: OpenFollowUp[];
   last_interaction?: LastInteraction;
@@ -710,9 +711,9 @@ export function InteractionModal({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="font-semibold text-xs text-slate-900">{pat.full_name}</span>
-                            {pat.account_number_masked && (
+                            {(pat.account_number || pat.account_number_masked) && (
                               <span className="text-[10px] font-mono px-1.5 py-0.2 bg-slate-100 text-slate-700 rounded border border-slate-200">
-                                {pat.account_number_masked}
+                                {pat.account_number || pat.account_number_masked}
                               </span>
                             )}
                           </div>
@@ -941,8 +942,10 @@ export function InteractionModal({
                   </span>
                 )}
                 <span className="text-slate-500 ml-2 font-mono tabular-nums">Phone: {selectedPatient.phone_number}</span>
-                {selectedPatient.account_number_masked && (
-                  <span className="text-slate-500 ml-2 font-mono">({selectedPatient.account_number_masked})</span>
+                {(selectedPatient.account_number || selectedPatient.account_number_masked) && (
+                  <span className="text-slate-500 ml-2 font-mono">
+                    ({selectedPatient.account_number || selectedPatient.account_number_masked})
+                  </span>
                 )}
               </div>
               <button

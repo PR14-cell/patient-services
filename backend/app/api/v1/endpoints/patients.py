@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_client_ip, get_current_active_user
-from app.core.security import compute_blind_index, encrypt_field_versioned, normalize_phone_number
+from app.core.security import (
+    compute_blind_index,
+    decrypt_field_versioned,
+    encrypt_field_versioned,
+    normalize_phone_number,
+)
 from app.db.session import get_db
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
@@ -34,6 +39,19 @@ from app.services.patient_code_service import (
 router = APIRouter(prefix="/patients", tags=["Patient Directory & Lookup"])
 
 
+def _decrypt_account_number(p: Patient) -> Optional[str]:
+    if not p.account_number_encrypted:
+        return None
+    try:
+        raw = p.account_number_encrypted
+        if not raw.startswith("enc:v1:"):
+            from app.core.security import decrypt_field
+            return decrypt_field(raw)
+        return decrypt_field_versioned(raw)
+    except Exception:
+        return None
+
+
 def _to_patient_read(p: Patient) -> PatientRead:
     masked = f"***-**-{p.account_number_last4}" if p.account_number_last4 else None
     practice_name = p.practice.name if getattr(p, "practice", None) else None
@@ -49,6 +67,7 @@ def _to_patient_read(p: Patient) -> PatientRead:
         city=p.city,
         state=p.state,
         zip_code=p.zip_code,
+        account_number=_decrypt_account_number(p),
         account_number_masked=masked,
         is_active=p.is_active,
         created_at=p.created_at,
@@ -198,6 +217,7 @@ async def quick_patient_lookup(
                 phone_number=p.phone_number,
                 email=p.email,
                 address=p.address,
+                account_number=_decrypt_account_number(p),
                 account_number_masked=masked,
                 open_follow_ups=open_tasks,
                 last_interaction=last_int,
@@ -364,6 +384,14 @@ async def update_patient(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
 
     updated_fields = []
+    if patient_in.practice_id is not None and patient_in.practice_id != patient.practice_id:
+        prac = (
+            await db.execute(select(Practice).where(Practice.id == patient_in.practice_id, Practice.is_active.is_(True)))
+        ).scalar_one_or_none()
+        if not prac:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected practice not found or inactive.")
+        patient.practice_id = prac.id
+        updated_fields.append("practice_id")
     if patient_in.full_name is not None and patient_in.full_name.strip():
         patient.full_name = patient_in.full_name.strip()
         updated_fields.append("full_name")
@@ -414,7 +442,7 @@ async def update_patient(
         user_id=current_user.id,
         ip_address=get_client_ip(request),
         request_id=getattr(request.state, "request_id", None),
-        new_values={"updated_fields": updated_fields},
+        new_values={"patient_code": patient.record_code, "updated_fields": updated_fields},
     )
     await db.commit()
     reloaded = (await db.execute(select(Patient).options(selectinload(Patient.practice)).where(Patient.id == id))).scalar_one()

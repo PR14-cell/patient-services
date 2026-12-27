@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_client_ip, get_current_active_user
+from app.core.security import decrypt_field
 from app.db.session import get_db
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
@@ -26,6 +27,12 @@ def _to_task_read(
 ) -> FollowUpTaskRead:
     p = t.patient
     masked = f"***-**-{p.account_number_last4}" if p and p.account_number_last4 else None
+    full_account = None
+    if p and p.account_number_encrypted:
+        try:
+            full_account = decrypt_field(p.account_number_encrypted)
+        except Exception:
+            full_account = None
     assigned_name = t.assigned_user.full_name if t.assigned_user else "Unassigned"
 
     last_date = latest_interaction.work_date if latest_interaction else None
@@ -38,6 +45,7 @@ def _to_task_read(
         patient_record_code=p.record_code if p else None,
         patient_name=p.full_name if p else "Unknown",
         patient_phone=p.phone_number if p else "",
+        patient_account_number=full_account,
         patient_account_masked=masked,
         practice_id=t.practice_id,
         assigned_user_id=t.assigned_user_id,

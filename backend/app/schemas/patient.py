@@ -38,6 +38,7 @@ class PatientCreate(PatientBase):
 
 
 class PatientUpdate(BaseModel):
+    practice_id: Optional[uuid.UUID] = None
     full_name: Optional[str] = None
     phone_number: Optional[str] = None
     email: Optional[EmailStr] = None
@@ -47,6 +48,15 @@ class PatientUpdate(BaseModel):
     zip_code: Optional[str] = None
     account_number: Optional[str] = None
     is_active: Optional[bool] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def clean_empty_update_strings(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for k in ["email", "address", "city", "state", "zip_code", "practice_id"]:
+                if k in data and isinstance(data[k], str) and not data[k].strip():
+                    data[k] = None
+        return data
 
 
 class PatientRead(BaseModel):
@@ -63,6 +73,7 @@ class PatientRead(BaseModel):
     city: Optional[str] = None
     state: Optional[str] = None
     zip_code: Optional[str] = None
+    account_number: Optional[str] = None
     account_number_masked: Optional[str] = None
     is_active: bool
     created_at: datetime
@@ -98,6 +109,7 @@ class PatientLookupResult(BaseModel):
     phone_number: str
     email: Optional[str] = None
     address: Optional[str] = None
+    account_number: Optional[str] = None
     account_number_masked: Optional[str] = None
     open_follow_ups: List[OpenFollowUpSummary] = []
     last_interaction: Optional[LastInteractionSummary] = None
