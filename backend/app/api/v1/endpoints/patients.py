@@ -189,7 +189,7 @@ async def quick_patient_lookup(
                 func.row_number()
                 .over(
                     partition_by=PatientInteraction.patient_id,
-                    order_by=PatientInteraction.interaction_timestamp.desc(),
+                    order_by=(PatientInteraction.interaction_timestamp.desc(), PatientInteraction.id.desc()),
                 )
                 .label("rn"),
             )

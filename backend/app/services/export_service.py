@@ -30,16 +30,21 @@ def format_export_account_number(patient: Any, include_full: bool = True) -> str
     return f"***-**-{last4}" if last4 else "N/A"
 
 
-def _format_local_time(dt) -> str:
+def format_local_datetime(dt, fmt: str = "%m/%d/%Y %H:%M") -> str:
+    """Formats a datetime in REPORTING_TIMEZONE, treating naive values as UTC."""
     if not dt:
         return ""
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     try:
         tz = ZoneInfo(settings.REPORTING_TIMEZONE)
-        return dt.astimezone(tz).strftime("%H:%M:%S")
+        return dt.astimezone(tz).strftime(fmt)
     except Exception:
-        return dt.strftime("%H:%M:%S")
+        return dt.strftime(fmt)
+
+
+def _format_local_time(dt) -> str:
+    return format_local_datetime(dt, "%H:%M:%S")
 
 
 def create_styled_workbook(title: str) -> openpyxl.Workbook:

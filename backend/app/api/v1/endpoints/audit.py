@@ -17,6 +17,7 @@ from app.models.user import User
 from app.permissions.rbac import require_permission
 from app.schemas.audit import AuditLogRead
 from app.services.audit_service import record_audit_event
+from app.services.export_service import format_local_datetime
 
 router = APIRouter(prefix="/audit", tags=["Compliance & Audit Logs"])
 
@@ -171,7 +172,7 @@ async def export_audit_logs_csv(
     for log, user_full_name, _ in rows:
         changed_by = user_full_name or "System"
         writer.writerow([
-            log.created_at.strftime("%m/%d/%Y %H:%M") if log.created_at else "",
+            format_local_datetime(log.created_at),
             sanitize_for_spreadsheet(log.action),
             sanitize_for_spreadsheet(changed_by),
             sanitize_for_spreadsheet(log.entity_type),

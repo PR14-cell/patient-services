@@ -102,9 +102,15 @@ async def update_smtp_settings(
         if payload.use_ssl:
             row.use_tls = False
     if payload.use_tls is not None:
-        row.use_tls = payload.use_tls
-        if payload.use_tls and payload.use_ssl is None and row.port != 465:
-            row.use_ssl = False
+        if payload.use_tls and row.port == 465 and payload.use_ssl is None:
+            row.use_ssl = True
+            row.use_tls = False
+        elif payload.use_tls and payload.use_ssl:
+            row.use_tls = False
+        else:
+            row.use_tls = payload.use_tls
+            if payload.use_tls:
+                row.use_ssl = False
     if payload.username is not None:
         row.username = payload.username.strip() or None
     if payload.password is not None and payload.password.strip():
