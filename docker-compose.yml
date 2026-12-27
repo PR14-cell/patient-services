@@ -1,15 +1,19 @@
 # ==============================================================================
-# Patient Services Operations Hub (patient-services)
+# Patient Services Operations Hub (patient-services) - HTTPS Only
 # Repository: https://github.com/PR14-cell/patient-services.git
 # Images:     ghcr.io/pr14-cell/patient-services-{backend,frontend}:master
 # Deploy:     docker compose up -d
 # Update:     docker compose pull && docker compose up -d
+#
+# Access:     https://<SITE_ADDRESS> (HTTP on port 80 redirects to HTTPS 443)
+#             Set SITE_ADDRESS in .env to your domain (auto Let's Encrypt TLS)
+#             or your server IP / localhost (auto internal TLS).
 # ==============================================================================
 name: patient-services
 
 services:
   # ----------------------------------------------------------------------------
-  # 1. PostgreSQL 16 Database
+  # 1. PostgreSQL 16 Database (internal network only)
   # ----------------------------------------------------------------------------
   postgres:
     image: postgres:16-alpine
@@ -32,7 +36,7 @@ services:
       start_period: 10s
 
   # ----------------------------------------------------------------------------
-  # 2. FastAPI Backend Service (Python 3.12+)
+  # 2. FastAPI Backend Service (internal network only - no plain HTTP port)
   # ----------------------------------------------------------------------------
   backend:
     image: ghcr.io/pr14-cell/patient-services-backend:${IMAGE_TAG:-master}
@@ -55,18 +59,18 @@ services:
       SECRET_KEY: ${SECRET_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
       ENCRYPTION_KEY_SECRET: ${ENCRYPTION_KEY_SECRET:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
       BLIND_INDEX_PEPPER: ${BLIND_INDEX_PEPPER:-abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3100,http://127.0.0.1:3100}
-      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-^https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$}
-      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-127.0.0.1,::1}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost}
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-^https://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
-      # Set COOKIE_SECURE=true when serving over HTTPS
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      FORCE_HTTPS: ${FORCE_HTTPS:-true}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       UPLOAD_DIR: ${UPLOAD_DIR:-/app/uploads}
-    ports:
-      - "${BACKEND_PORT:-8100}:8000"
+    expose:
+      - "8000"
     volumes:
       - backend_hub_uploads:/app/uploads
     depends_on:
@@ -82,7 +86,7 @@ services:
       start_period: 30s
 
   # ----------------------------------------------------------------------------
-  # 3. Next.js 14 Frontend Application
+  # 3. Next.js 14 Frontend Application (internal network only - behind Caddy TLS)
   # ----------------------------------------------------------------------------
   frontend:
     image: ghcr.io/pr14-cell/patient-services-frontend:${IMAGE_TAG:-master}
@@ -104,8 +108,9 @@ services:
       HOSTNAME: "0.0.0.0"
       INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:8000}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
-    ports:
-      - "${FRONTEND_PORT:-3100}:3000"
+      FORCE_HTTPS: ${FORCE_HTTPS:-true}
+    expose:
+      - "3000"
     depends_on:
       backend:
         condition: service_healthy
@@ -118,6 +123,44 @@ services:
       retries: 3
       start_period: 15s
 
+  # ----------------------------------------------------------------------------
+  # 4. Caddy HTTPS Reverse Proxy (terminates TLS & redirects HTTP -> HTTPS)
+  # ----------------------------------------------------------------------------
+  caddy:
+    image: caddy:2-alpine
+    container_name: patient_hub_caddy
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - |
+        cat <<EOF > /tmp/Caddyfile
+        https://${SITE_ADDRESS:-localhost} {
+            tls internal
+            reverse_proxy frontend:3000 {
+                header_up X-Forwarded-Proto https
+            }
+        }
+        http://${SITE_ADDRESS:-localhost} {
+            redir https://{host}{uri} 308
+        }
+        EOF
+        if [ "${AUTO_HTTPS:-false}" = "true" ]; then
+          sed -i '/tls internal/d' /tmp/Caddyfile
+        fi
+        caddy run --config /tmp/Caddyfile --adapter caddyfile
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    networks:
+      - patient_hub_net
+
 networks:
   patient_hub_net:
     driver: bridge
@@ -125,3 +168,5 @@ networks:
 volumes:
   postgres_hub_data:
   backend_hub_uploads:
+  caddy_data:
+  caddy_config:

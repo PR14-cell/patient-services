@@ -96,7 +96,8 @@ class Settings(BaseSettings):
         description="Regex pattern for allowed origins (supports localhost and all private RFC-1918 LAN subnets)",
     )
 
-    # Cookie & Cross-Domain Configuration
+    # Cookie & HTTPS Enforcement Configuration
+    FORCE_HTTPS: bool = False
     COOKIE_DOMAIN: Union[str, None] = None
     COOKIE_SECURE: Union[bool, None] = None
     COOKIE_SAMESITE: str = "lax"

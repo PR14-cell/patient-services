@@ -4,7 +4,10 @@ import uuid
 import logging
 from typing import Callable
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from app.core.config import settings
 
 request_id_ctx_var: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="system")
 logger = logging.getLogger(__name__)
@@ -40,6 +43,18 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Enforces strict security, transport, CSP, and no-store privacy HTTP headers."""
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        # Reject explicitly-forwarded plain HTTP requests when FORCE_HTTPS is enabled
+        forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+        if (
+            settings.FORCE_HTTPS
+            and forwarded_proto == "http"
+            and not request.url.path.startswith("/api/v1/health")
+        ):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "HTTPS is required. Plain HTTP access is disabled."},
+            )
+
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
