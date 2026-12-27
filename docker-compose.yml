@@ -5,10 +5,17 @@
 # Deploy:     docker compose up -d
 # Update:     docker compose pull && docker compose up -d
 #
-# Reverse Proxy: Point Nginx / Nginx Proxy Manager to http://<host>:3100
-#                and forward X-Forwarded-Proto: $scheme (enable HTTPS / SSL).
-# Optional TLS:  To use the bundled Caddy proxy instead of Nginx, run:
-#                docker compose --profile caddy up -d
+# Reverse Proxy (Nginx Proxy Manager + Cloudflare Tunnel):
+#   - No plain HTTP ports are published on the host (0.0.0.0).
+#   - Frontend joins the external proxy network (${PROXY_NETWORK}).
+#   - In Nginx Proxy Manager:
+#       Scheme:              http
+#       Forward Hostname/IP: patient_hub_frontend
+#       Forward Port:        3001
+#       Force SSL:           ON (enforces HTTPS externally)
+#
+# Optional bundled Caddy TLS proxy (instead of NPM):
+#   docker compose --profile caddy up -d
 # ==============================================================================
 name: patient-services
 
@@ -37,7 +44,7 @@ services:
       start_period: 10s
 
   # ----------------------------------------------------------------------------
-  # 2. FastAPI Backend Service
+  # 2. FastAPI Backend Service (internal network only - no host port binding)
   # ----------------------------------------------------------------------------
   backend:
     image: ghcr.io/pr14-cell/patient-services-backend:${IMAGE_TAG:-master}
@@ -70,9 +77,8 @@ services:
       FORCE_HTTPS: ${FORCE_HTTPS:-true}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       UPLOAD_DIR: ${UPLOAD_DIR:-/app/uploads}
-    # Set BIND_IP=127.0.0.1 when Nginx runs on the same host (internal access only)
-    ports:
-      - "${BIND_IP:-0.0.0.0}:${BACKEND_PORT:-8100}:8000"
+    expose:
+      - "8000"
     volumes:
       - backend_hub_uploads:/app/uploads
     depends_on:
@@ -88,7 +94,7 @@ services:
       start_period: 30s
 
   # ----------------------------------------------------------------------------
-  # 3. Next.js 14 Frontend Application
+  # 3. Next.js 14 Frontend Application (reachable via NPM on private Docker net)
   # ----------------------------------------------------------------------------
   frontend:
     image: ghcr.io/pr14-cell/patient-services-frontend:${IMAGE_TAG:-master}
@@ -106,25 +112,31 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
-      PORT: 3000
+      PORT: 3001
       HOSTNAME: "0.0.0.0"
       INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:8000}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
       FORCE_HTTPS: ${FORCE_HTTPS:-true}
-    # Point Nginx / NPM reverse proxy to http://<host>:3100
-    ports:
-      - "${BIND_IP:-0.0.0.0}:${FRONTEND_PORT:-3100}:3000"
+    expose:
+      - "3001"
     depends_on:
       backend:
         condition: service_healthy
     networks:
       - patient_hub_net
+      - npm_net
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
       interval: 15s
       timeout: 5s
       retries: 3
-      start_period: 15s
+      start_period: 20s
 
   # ----------------------------------------------------------------------------
   # 4. Optional Caddy HTTPS Proxy (disabled by default; enable with --profile caddy)
@@ -141,7 +153,7 @@ services:
         cat <<EOF > /tmp/Caddyfile
         https://${SITE_ADDRESS:-localhost} {
             tls internal
-            reverse_proxy frontend:3000 {
+            reverse_proxy frontend:3001 {
                 header_up X-Forwarded-Proto https
             }
         }
@@ -168,6 +180,9 @@ services:
 networks:
   patient_hub_net:
     driver: bridge
+  npm_net:
+    external: true
+    name: ${PROXY_NETWORK:-ix-nginx-proxy-manager_default}
 
 volumes:
   postgres_hub_data:
