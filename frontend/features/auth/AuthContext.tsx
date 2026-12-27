@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { apiClient, ApiException } from "@/lib/api";
+import { apiClient, ApiException, resolveApiUrl } from "@/lib/api";
 import { showToast } from "@/lib/toast";
 import { WorkstationLockModal } from "@/components/auth/WorkstationLockModal";
 
@@ -225,6 +225,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, isLocked]);
 
+  const _verifySessionCookie = async () => {
+    try {
+      const probe = await fetch(resolveApiUrl("/auth/me"), {
+        method: "GET",
+        credentials: "include",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      });
+      if (probe.status === 401) {
+        throw new Error(
+          "Sign-in succeeded, but your browser did not keep the session cookie. " +
+            "If you are accessing over HTTP (not HTTPS), set COOKIE_SECURE=false in your .env file and restart the backend."
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("session cookie")) {
+        throw err;
+      }
+      // Network error handled by subsequent requests
+    }
+  };
+
   const login = async (email: string, password: string): Promise<LoginResult> => {
     const res = await apiClient<{
       status: string;
@@ -240,6 +261,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (res.requires_otp) {
       return { requiresOtp: true, message: res.message };
     }
+
+    await _verifySessionCookie();
 
     if (res.user) {
       setUser(res.user);
@@ -265,6 +288,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       method: "POST",
       body: JSON.stringify({ email, otp_code: otpCode }),
     });
+
+    await _verifySessionCookie();
 
     setUser(res.user);
     setIsLocked(false);

@@ -79,9 +79,25 @@ def get_session_token(request: Request) -> Optional[str]:
     return None
 
 
-def set_auth_cookies(response: Response, raw_session_token: str, csrf_token: str) -> None:
-    is_prod = settings.APP_ENV.lower() == "production"
-    secure = settings.COOKIE_SECURE if settings.COOKIE_SECURE is not None else is_prod
+def set_auth_cookies(
+    response: Response,
+    raw_session_token: str,
+    csrf_token: str,
+    request: Optional[Request] = None,
+) -> None:
+    proto = ""
+    if request is not None:
+        proto = request.headers.get("X-Forwarded-Proto", request.url.scheme).split(",")[0].strip().lower()
+    is_https = proto == "https"
+    if settings.COOKIE_SECURE is None:
+        secure = is_https or settings.APP_ENV.lower() == "production"
+    else:
+        secure = bool(settings.COOKIE_SECURE) or is_https
+    if secure and proto == "http":
+        logger.warning(
+            "Setting Secure auth cookie over plain HTTP request; browsers will drop the cookie. "
+            "Serve over HTTPS or set COOKIE_SECURE=false for HTTP-only LAN access."
+        )
     samesite = settings.COOKIE_SAMESITE or "lax"
 
     cookie_kwargs = {}

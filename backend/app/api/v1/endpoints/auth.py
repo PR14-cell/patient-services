@@ -152,7 +152,7 @@ async def _issue_session_and_cookies(
     user.last_login_at = now
     await db.flush()
 
-    set_auth_cookies(response, raw_session_token, csrf_token)
+    set_auth_cookies(response, raw_session_token, csrf_token, request=request)
 
     await record_audit_event(
         db=db,
