@@ -15,11 +15,12 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, pool, text
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.core.config import settings
 from app.db.base import Base
 import app.models  # noqa: F401 - register all ORM models
-from app.db.session import async_engine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] [ensure_schema]: %(message)s")
 logger = logging.getLogger(__name__)
@@ -107,16 +108,21 @@ def _has_alembic_version(sync_conn) -> bool:
 
 
 async def _check_has_version() -> bool:
-    async with async_engine.begin() as conn:
-        result = await conn.run_sync(_has_alembic_version)
-    await async_engine.dispose()
-    return result
+    engine = create_async_engine(settings.DATABASE_URL, poolclass=pool.NullPool)
+    try:
+        async with engine.begin() as conn:
+            return await conn.run_sync(_has_alembic_version)
+    finally:
+        await engine.dispose()
 
 
 async def _sync_schema() -> None:
-    async with async_engine.begin() as conn:
-        await conn.run_sync(_ensure_missing_columns)
-    await async_engine.dispose()
+    engine = create_async_engine(settings.DATABASE_URL, poolclass=pool.NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(_ensure_missing_columns)
+    finally:
+        await engine.dispose()
 
 
 def main() -> None:

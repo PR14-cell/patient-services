@@ -1,5 +1,5 @@
 import logging
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -76,7 +76,12 @@ DEFAULT_ROLES = [
 
 
 async def seed_roles_and_permissions(db: AsyncSession) -> None:
-    """Seeds default permissions, roles, and organizations if not present."""
+    """Seeds default permissions, roles, and clean organization defaults if not present."""
+    # Serialize concurrent worker startups on PostgreSQL to prevent duplicate-key races
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await db.execute(text("SELECT pg_advisory_xact_lock(74190262)"))
+
     # 1. Seed Permissions
     for perm_key, desc in DEFAULT_PERMISSIONS:
         stmt = select(Permission).where(Permission.permission_key == perm_key)
