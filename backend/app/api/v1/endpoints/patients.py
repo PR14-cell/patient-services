@@ -83,16 +83,21 @@ def _phone_index_fields(raw_phone: str) -> tuple[str, Optional[str], Optional[st
     return norm_phone, phone_bindex, phone_last4
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _build_patient_search_conditions(term: str) -> list:
-    """Builds search conditions using name ILIKE and keyed HMAC blind indexes for encrypted phone/account."""
+    """Builds search conditions using escaped name ILIKE and keyed HMAC blind indexes for encrypted phone/account."""
     clean = term.strip()
+    escaped = _escape_like(clean)
     digits = re.sub(r"\D", "", clean)
     norm_phone = normalize_phone_number(clean)
     bindex = compute_blind_index(clean)
 
     conditions = [
-        Patient.full_name.ilike(f"%{clean}%"),
-        Patient.record_code.ilike(f"%{clean}%"),
+        Patient.full_name.ilike(f"%{escaped}%", escape="\\"),
+        Patient.record_code.ilike(f"%{escaped}%", escape="\\"),
     ]
     if norm_phone:
         conditions.append(Patient.phone_number_bindex == compute_blind_index(norm_phone))
@@ -169,7 +174,7 @@ async def quick_patient_lookup(
             selectinload(Patient.follow_up_tasks),
             selectinload(Patient.interactions).selectinload(PatientInteraction.employee),
         )
-        .where(or_(*conditions))
+        .where(Patient.is_active.is_(True), or_(*conditions))
         .limit(10)
     )
     patients = (await db.execute(stmt)).scalars().all()
@@ -246,14 +251,14 @@ async def detect_duplicate_patient(
             phone_conds.append(Patient.phone_number_bindex == compute_blind_index(f"+1{last10}"))
             phone_conds.append(Patient.phone_number_bindex == compute_blind_index(last10))
         if phone_conds:
-            stmt = select(Patient).where(or_(*phone_conds))
+            stmt = select(Patient).where(Patient.is_active.is_(True), or_(*phone_conds))
             phone_matches = (await db.execute(stmt)).scalars().all()
             for p in phone_matches:
                 matches.append({"patient_id": str(p.id), "name": p.full_name, "matched_field": "phone_number"})
 
     if account_number:
         bindex = compute_blind_index(account_number)
-        stmt = select(Patient).where(Patient.account_number_bindex == bindex)
+        stmt = select(Patient).where(Patient.is_active.is_(True), Patient.account_number_bindex == bindex)
         acc_matches = (await db.execute(stmt)).scalars().all()
         for p in acc_matches:
             matches.append({"patient_id": str(p.id), "name": p.full_name, "matched_field": "account_number"})
@@ -270,7 +275,7 @@ async def search_patients(
     stmt = (
         select(Patient)
         .options(selectinload(Patient.practice))
-        .where(or_(*_build_patient_search_conditions(q)))
+        .where(Patient.is_active.is_(True), or_(*_build_patient_search_conditions(q)))
         .limit(25)
     )
     patients = (await db.execute(stmt)).scalars().all()
@@ -287,13 +292,19 @@ async def create_patient(
     req_id = getattr(request.state, "request_id", None)
     ip = get_client_ip(request)
 
-    # Resolve practice
+    # Resolve and validate practice
     practice_id = patient_in.practice_id
     if not practice_id:
         practice_stmt = select(Practice.id).where(Practice.is_active.is_(True)).limit(1)
         practice_id = (await db.execute(practice_stmt)).scalar_one_or_none()
         if not practice_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active practice configured.")
+    else:
+        valid_prac = (
+            await db.execute(select(Practice.id).where(Practice.id == practice_id, Practice.is_active.is_(True)))
+        ).scalar_one_or_none()
+        if not valid_prac:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected practice not found or inactive.")
 
     norm_phone, phone_bindex, phone_last4 = _phone_index_fields(patient_in.phone_number)
 

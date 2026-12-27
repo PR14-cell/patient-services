@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_client_ip
+from app.api.v1.endpoints.auth import _resolve_base_url
 from app.core.security import hash_password, hash_session_token, validate_password_strength
 from app.db.session import get_db
 from app.models.rbac import Role
@@ -129,7 +130,7 @@ async def create_user(
 
     # Best-effort welcome & email verification link when SMTP is configured
     if smtp_ready:
-        base_url = smtp_cfg.app_base_url or (request.headers.get("Origin") or str(request.base_url)).rstrip("/")
+        base_url = _resolve_base_url(request, smtp_cfg.app_base_url)
         if require_verification:
             now = datetime.now(timezone.utc)
             verify_raw = secrets.token_urlsafe(32)
@@ -346,7 +347,7 @@ async def admin_reset_user_password(
     # Best-effort notification / reset-link email via SMTP
     smtp_cfg = await get_effective_smtp_config(db)
     if is_smtp_ready(smtp_cfg):
-        base_url = smtp_cfg.app_base_url or (request.headers.get("Origin") or str(request.base_url)).rstrip("/")
+        base_url = _resolve_base_url(request, smtp_cfg.app_base_url)
         if reset_in.mode == "link" and raw_token:
             try:
                 await send_password_reset_email(

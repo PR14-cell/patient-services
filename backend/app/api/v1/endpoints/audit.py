@@ -1,7 +1,7 @@
 import csv
 import io
 import json
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 import uuid
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
@@ -18,18 +18,6 @@ from app.schemas.audit import AuditLogRead
 from app.services.audit_service import record_audit_event
 
 router = APIRouter(prefix="/audit", tags=["Compliance & Audit Logs"])
-
-
-async def _resolve_user_names(
-    db: AsyncSession, logs: List[AuditLog]
-) -> Dict[uuid.UUID, Tuple[str, str]]:
-    user_ids = list({log.user_id for log in logs if log.user_id})
-    if not user_ids:
-        return {}
-    rows = (
-        await db.execute(select(User.id, User.full_name, User.email).where(User.id.in_(user_ids)))
-    ).all()
-    return {r.id: (r.full_name, r.email) for r in rows}
 
 
 async def _resolve_patient_codes(db: AsyncSession, logs: List[AuditLog]) -> Dict[str, str]:
@@ -62,6 +50,10 @@ def _enrich_new_values(log: AuditLog, patient_codes: Dict[str, str]) -> Optional
     return vals or log.new_values
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @router.get("/logs", response_model=List[AuditLogRead], summary="Query Audit Logs")
 async def get_audit_logs(
     q: Optional[str] = Query(None, description="Search by action, user name, email, or PT-XXXX code"),
@@ -72,44 +64,43 @@ async def get_audit_logs(
     current_user: User = Depends(require_permission("audit:read")),
 ):
     stmt = (
-        select(AuditLog)
+        select(AuditLog, User.full_name, User.email)
         .outerjoin(User, AuditLog.user_id == User.id)
         .order_by(AuditLog.created_at.desc())
         .limit(limit)
     )
     if q and q.strip():
-        clean_q = q.strip()
+        clean_q = _escape_like(q.strip())
         term = f"%{clean_q}%"
         conds = [
-            AuditLog.action.ilike(term),
-            User.full_name.ilike(term),
-            User.email.ilike(term),
+            AuditLog.action.ilike(term, escape="\\"),
+            User.full_name.ilike(term, escape="\\"),
+            User.email.ilike(term, escape="\\"),
         ]
         # Allow searching audit logs directly by non-PHI internal record code (e.g. PT-1001)
         matched_pids = (
-            await db.execute(select(Patient.id).where(Patient.record_code.ilike(term)))
+            await db.execute(select(Patient.id).where(Patient.record_code.ilike(term, escape="\\")))
         ).scalars().all()
         if matched_pids:
             conds.append(AuditLog.entity_id.in_([str(pid) for pid in matched_pids]))
         stmt = stmt.where(or_(*conds))
     if action and action.strip():
-        stmt = stmt.where(AuditLog.action.ilike(f"%{action.strip()}%"))
+        stmt = stmt.where(AuditLog.action.ilike(f"%{_escape_like(action.strip())}%", escape="\\"))
     if entity_type and entity_type.strip():
-        stmt = stmt.where(AuditLog.entity_type.ilike(f"%{entity_type.strip()}%"))
+        stmt = stmt.where(AuditLog.entity_type.ilike(f"%{_escape_like(entity_type.strip())}%", escape="\\"))
 
-    logs = (await db.execute(stmt)).scalars().all()
-    user_map = await _resolve_user_names(db, logs)
+    rows = (await db.execute(stmt)).all()
+    logs = [r[0] for r in rows]
     patient_codes = await _resolve_patient_codes(db, logs)
 
     results: List[AuditLogRead] = []
-    for log in logs:
-        user_info = user_map.get(log.user_id) if log.user_id else None
+    for log, user_full_name, user_email in rows:
         results.append(
             AuditLogRead(
                 id=log.id,
                 user_id=log.user_id,
-                user_name=user_info[0] if user_info else None,
-                user_email=user_info[1] if user_info else None,
+                user_name=user_full_name,
+                user_email=user_email,
                 target_user_id=log.target_user_id,
                 action=log.action,
                 entity_type=log.entity_type,
@@ -136,39 +127,38 @@ async def export_audit_logs_csv(
     current_user: User = Depends(require_permission("audit:read")),
 ):
     stmt = (
-        select(AuditLog)
+        select(AuditLog, User.full_name, User.email)
         .outerjoin(User, AuditLog.user_id == User.id)
         .order_by(AuditLog.created_at.desc())
         .limit(limit)
     )
     if q and q.strip():
-        clean_q = q.strip()
+        clean_q = _escape_like(q.strip())
         term = f"%{clean_q}%"
         conds = [
-            AuditLog.action.ilike(term),
-            User.full_name.ilike(term),
-            User.email.ilike(term),
+            AuditLog.action.ilike(term, escape="\\"),
+            User.full_name.ilike(term, escape="\\"),
+            User.email.ilike(term, escape="\\"),
         ]
         matched_pids = (
-            await db.execute(select(Patient.id).where(Patient.record_code.ilike(term)))
+            await db.execute(select(Patient.id).where(Patient.record_code.ilike(term, escape="\\")))
         ).scalars().all()
         if matched_pids:
             conds.append(AuditLog.entity_id.in_([str(pid) for pid in matched_pids]))
         stmt = stmt.where(or_(*conds))
     if action and action.strip():
-        stmt = stmt.where(AuditLog.action.ilike(f"%{action.strip()}%"))
+        stmt = stmt.where(AuditLog.action.ilike(f"%{_escape_like(action.strip())}%", escape="\\"))
     if entity_type and entity_type.strip():
-        stmt = stmt.where(AuditLog.entity_type.ilike(f"%{entity_type.strip()}%"))
+        stmt = stmt.where(AuditLog.entity_type.ilike(f"%{_escape_like(entity_type.strip())}%", escape="\\"))
 
-    logs = (await db.execute(stmt)).scalars().all()
-    user_map = await _resolve_user_names(db, logs)
+    rows = (await db.execute(stmt)).all()
+    logs = [r[0] for r in rows]
 
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["Timestamp", "Action", "Changed By", "Entity Type", "Entity ID", "IP Address", "Details"])
-    for log in logs:
-        user_info = user_map.get(log.user_id) if log.user_id else None
-        changed_by = user_info[0] if user_info else "System"
+    for log, user_full_name, _ in rows:
+        changed_by = user_full_name or "System"
         writer.writerow([
             log.created_at.isoformat() if log.created_at else "",
             sanitize_for_spreadsheet(log.action),

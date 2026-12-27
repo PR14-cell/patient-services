@@ -220,7 +220,12 @@ async def export_interaction_history_csv(
     if attempt_number is not None:
         stmt = stmt.where(PatientInteraction.attempt_number == attempt_number)
 
-    interactions = (await db.execute(stmt.limit(MAX_EXPORT_ROWS))).scalars().all()
+    interactions = (await db.execute(stmt.limit(MAX_EXPORT_ROWS + 1))).scalars().all()
+    if len(interactions) > MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Export exceeds {MAX_EXPORT_ROWS:,} rows. Narrow the date range or add filters.",
+        )
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow([
@@ -309,7 +314,12 @@ async def export_daily_production_csv(
             PatientInteraction.attempt_number == attempt_number
         )
 
-    ledgers = (await db.execute(stmt.limit(MAX_EXPORT_ROWS))).scalars().all()
+    ledgers = (await db.execute(stmt.limit(MAX_EXPORT_ROWS + 1))).scalars().all()
+    if len(ledgers) > MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Export exceeds {MAX_EXPORT_ROWS:,} rows. Narrow the date range or add filters.",
+        )
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["Work Date", "Employee", "Record ID", "Patient Name", "Account Number", "Outcome", "Attempt", "Credit", "Notes"])

@@ -74,7 +74,7 @@ interface InteractionItem {
 
 function EmployeeDashboardContent() {
   const { user } = useAuth();
-  const { organizationName, currentWorkDate } = useOrganization();
+  const { organizationName, currentWorkDate, isLoading: isOrgLoading } = useOrganization();
   const { openInteractionModal } = useInteractionModal();
 
   const [metrics, setMetrics] = useState<EmployeeMetrics | null>(null);
@@ -86,13 +86,15 @@ function EmployeeDashboardContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  const appliedOrgDateRef = useRef(false);
 
   useEffect(() => {
-    if (currentWorkDate) {
-      setStartDate((prev) => prev || currentWorkDate);
-      setEndDate((prev) => prev || currentWorkDate);
+    if (!isOrgLoading && currentWorkDate && !appliedOrgDateRef.current) {
+      appliedOrgDateRef.current = true;
+      setStartDate(currentWorkDate);
+      setEndDate(currentWorkDate);
     }
-  }, [currentWorkDate]);
+  }, [isOrgLoading, currentWorkDate]);
 
   const loadDashboardData = useCallback(async () => {
     const seq = ++requestSeqRef.current;

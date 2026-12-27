@@ -179,8 +179,18 @@ async def process_patient_interaction(
         except IntegrityError:
             # Concurrency race condition caught by database unique constraint
             # Nested savepoint was rolled back automatically without aborting main transaction
+            winner = (
+                await db.execute(
+                    select(ProductionLedger.interaction_id).where(
+                        ProductionLedger.organization_id == organization_id,
+                        ProductionLedger.patient_id == patient.id,
+                        ProductionLedger.work_date == work_date,
+                    )
+                )
+            ).scalar_one_or_none()
             interaction.is_production_credited = False
             interaction.credit_value = Decimal("0.00")
+            interaction.credited_interaction_id = winner
             interaction.credit_reason = "Same-day duplicate patient interaction (caught by concurrency constraint)"
             await db.flush()
 

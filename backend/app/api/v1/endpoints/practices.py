@@ -2,6 +2,7 @@ from typing import List
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_client_ip
@@ -56,7 +57,14 @@ async def create_practice(
         time_zone=practice_in.time_zone,
     )
     db.add(new_practice)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Practice code '{new_practice.practice_code}' already exists.",
+        )
     await record_audit_event(
         db=db,
         action="PRACTICE_CREATED",

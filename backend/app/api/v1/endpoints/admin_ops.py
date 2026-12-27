@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import Boolean, Date, DateTime, Integer, JSON, Numeric, Uuid, and_, insert, select, text, update
+from sqlalchemy import Boolean, Date, DateTime, Integer, JSON, Numeric, Uuid, and_, func, insert, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -608,8 +608,8 @@ async def export_config_settings(
     teams = (await db.execute(select(Team))).scalars().all()
     templates = (await db.execute(select(NoteTemplate).where(NoteTemplate.user_id.is_(None)))).scalars().all()
     targets = (await db.execute(select(ProductionTarget))).scalars().all()
-    patient_count = len((await db.execute(select(Patient.id))).scalars().all())
-    user_count = len((await db.execute(select(User.id))).scalars().all())
+    patient_count = (await db.execute(select(func.count(Patient.id)))).scalar() or 0
+    user_count = (await db.execute(select(func.count(User.id)))).scalar() or 0
 
     config_bundle = {
         "format": "patient_hub_config",

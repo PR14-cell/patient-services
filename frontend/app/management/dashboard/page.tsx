@@ -78,7 +78,7 @@ interface InteractionDetail {
 }
 
 function ManagementDashboardContent() {
-  const { organizationName, currentWorkDate } = useOrganization();
+  const { organizationName, currentWorkDate, isLoading: isOrgLoading } = useOrganization();
   const { openInteractionModal } = useInteractionModal();
 
   const [data, setData] = useState<ManagerData | null>(null);
@@ -97,14 +97,16 @@ function ManagementDashboardContent() {
   const [reassignTargetEmp, setReassignTargetEmp] = useState("");
   const [reassignReason, setReassignReason] = useState("");
   const metricsSeqRef = useRef(0);
+  const appliedOrgDateRef = useRef(false);
 
-  // Update dates if currentWorkDate updates initially
+  // Sync dates once the authoritative organization work date finishes loading (avoids UTC fallback mismatch)
   useEffect(() => {
-    if (currentWorkDate) {
-      setStartDate((prev) => prev || currentWorkDate);
-      setEndDate((prev) => prev || currentWorkDate);
+    if (!isOrgLoading && currentWorkDate && !appliedOrgDateRef.current) {
+      appliedOrgDateRef.current = true;
+      setStartDate(currentWorkDate);
+      setEndDate(currentWorkDate);
     }
-  }, [currentWorkDate]);
+  }, [isOrgLoading, currentWorkDate]);
 
   const loadManagementData = useCallback(async () => {
     if (!startDate) return;

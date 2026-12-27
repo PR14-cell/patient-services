@@ -128,9 +128,11 @@ function FollowUpsContent() {
     const matchesSearch =
       !q ||
       (item.patient_name && item.patient_name.toLowerCase().includes(q)) ||
+      (item.patient_record_code && item.patient_record_code.toLowerCase().includes(q)) ||
       (item.patient_phone && item.patient_phone.includes(searchTerm)) ||
       (item.patient_account_number && item.patient_account_number.toLowerCase().includes(q)) ||
-      (item.patient_account_masked && item.patient_account_masked.toLowerCase().includes(q));
+      (item.patient_account_masked && item.patient_account_masked.toLowerCase().includes(q)) ||
+      (item.notes && item.notes.toLowerCase().includes(q));
     const matchesPriority = priorityFilter === "all" || item.priority === priorityFilter;
     return matchesSearch && matchesPriority;
   });

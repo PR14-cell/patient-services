@@ -406,7 +406,9 @@ async def resend_login_otp(
     user = (
         await db.execute(select(User).where(User.email == login_in.email.lower().strip()))
     ).scalar_one_or_none()
-    if not user or not verify_password(login_in.password, user.password_hash) or not user.is_active:
+    if not user or not verify_password(login_in.password, user.password_hash) or not user.is_active or user.deactivated_at is not None:
+        await record_login_attempt(db, login_in.email, ip, is_successful=False, failure_reason="Invalid OTP resend credentials")
+        await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 
     smtp_cfg = await get_effective_smtp_config(db)
@@ -520,8 +522,8 @@ async def verify_email_token(
         )
 
     user = (await db.execute(select(User).where(User.id == row.user_id))).scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User account not found.")
+    if not user or not user.is_active or user.deactivated_at is not None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User account is unavailable.")
 
     row.used_at = now
     user.is_verified = True
