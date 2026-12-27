@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { apiClient } from "@/lib/api";
+import { useAuth } from "@/features/auth/AuthContext";
 import { Building2, CheckCircle2, AlertCircle, ArrowRight } from "lucide-react";
 
 export default function SetupPage() {
   const router = useRouter();
+  const { isInstalled, isLoading, checkInstallation } = useAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -14,6 +16,12 @@ export default function SetupPage() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!isLoading && isInstalled === true && !success) {
+      router.replace("/login");
+    }
+  }, [isLoading, isInstalled, success, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,8 +40,9 @@ export default function SetupPage() {
       });
 
       setSuccess(true);
-      setTimeout(async () => {
-        router.push("/login");
+      await checkInstallation();
+      setTimeout(() => {
+        router.replace("/login");
       }, 1500);
     } catch (err: any) {
       setError(err?.message || "Failed to complete initial setup.");

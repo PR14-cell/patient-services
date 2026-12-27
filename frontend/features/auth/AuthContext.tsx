@@ -150,10 +150,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     initAuth();
   }, [checkInstallation, refreshUser, router]);
 
-  // Redirect to /login whenever auth check finishes and no active user/lock is detected
+  // Redirect to /setup when not installed, or to /login whenever no active user/lock is detected
   useEffect(() => {
     if (isLoading || isLocked) return;
-    if (isInstalled === false) return;
+    if (isInstalled === false) {
+      if (pathname !== "/setup") {
+        router.replace("/setup");
+      }
+      return;
+    }
     if (!user) {
       if (!PUBLIC_PATHS.has(pathname)) {
         router.replace("/login");
