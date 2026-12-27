@@ -340,13 +340,13 @@ export default function AdminPage() {
         from_name: data.from_name || "Patient Services Hub",
         app_base_url: data.app_base_url || "",
       });
-      if (!testEmailTo && currentUser?.email) {
-        setTestEmailTo(currentUser.email);
+      if (currentUser?.email) {
+        setTestEmailTo((prev) => prev || currentUser.email);
       }
     } catch (err: any) {
       showToast(err?.message || "Failed to load email settings", "error");
     }
-  }, [isAdmin, currentUser?.email, testEmailTo]);
+  }, [isAdmin, currentUser?.email]);
 
   useEffect(() => {
     if (activeTab === "audit" && canReadAudit) {
