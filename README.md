@@ -146,4 +146,4 @@ npm run typecheck
 npm run build
 ```
 
-*(Note: `frontend` does not include a preconfigured `.eslintrc.json`, so `npm run lint` prompts for initial ESLint setup.)*
+*(Note: Run `npm run build` or `npx next typegen` first on a fresh checkout so Next.js generates `.next/types/` before `npm run typecheck`.)*
