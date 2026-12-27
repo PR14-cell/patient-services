@@ -257,3 +257,139 @@ async def test_admin_backup_status_and_download(
         )
     ).scalars().first()
     assert audit is not None
+
+
+@pytest.mark.asyncio
+async def test_backup_restore_and_config_export(
+    client: AsyncClient,
+    test_admin: User,
+    test_employee: User,
+    db_session: AsyncSession,
+):
+    from app.models.patient import Patient
+    from app.models.practice import Practice
+
+    # Employee is strictly blocked from restore & config exports
+    await _login(client, test_employee.email, "EmpPass12345!")
+    assert (
+        await client.post(
+            "/api/v1/admin/backup/restore/preview",
+            files={"file": ("b.json.enc", b"bad", "application/octet-stream")},
+        )
+    ).status_code == 403
+    assert (await client.get("/api/v1/admin/backup/config/export")).status_code == 403
+    assert (
+        await client.post("/api/v1/admin/backup/config/export-recovery", json={"current_password": "x"})
+    ).status_code == 403
+
+    # Admin login
+    adm_headers = await _login(client, test_admin.email, "AdminPass123!")
+
+    # Create a practice and patient, then download encrypted backup
+    from app.models.organization import Organization
+    org = (await db_session.execute(select(Organization).limit(1))).scalar_one_or_none()
+    if not org:
+        org = Organization(name="Test Org")
+        db_session.add(org)
+        await db_session.flush()
+    prac = Practice(organization_id=org.id, name="Restore Clinic", practice_code="RST-01", is_active=True)
+    db_session.add(prac)
+    await db_session.commit()
+    await db_session.refresh(prac)
+
+    pat_res = await client.post(
+        "/api/v1/patients",
+        headers=adm_headers,
+        json={"practice_id": str(prac.id), "full_name": "Restore Me", "phone_number": "555-777-8888"},
+    )
+    assert pat_res.status_code == 201
+    pat_id = pat_res.json()["id"]
+
+    dl = await client.get("/api/v1/admin/backup/download?format=json")
+    assert dl.status_code == 200
+    assert dl.headers["content-disposition"].endswith('.json.enc"')
+    backup_bytes = dl.content
+
+    # Corrupted file rejected cleanly
+    bad_prev = await client.post(
+        "/api/v1/admin/backup/restore/preview",
+        headers=adm_headers,
+        files={"file": ("bad.json.enc", b"PSHBK1corrupteddata00000000000000000000", "application/octet-stream")},
+    )
+    assert bad_prev.status_code == 400
+
+    # Valid preview returns row counts and includes users
+    prev = await client.post(
+        "/api/v1/admin/backup/restore/preview",
+        headers=adm_headers,
+        files={"file": ("backup.json.enc", backup_bytes, "application/octet-stream")},
+    )
+    assert prev.status_code == 200
+    prev_data = prev.json()
+    assert prev_data["valid"] is True
+    assert prev_data["encrypted"] is True
+    assert prev_data["includes_users"] is True
+    assert prev_data["total_rows"] >= 1
+
+    # Restore requires exact RESTORE confirmation
+    no_confirm = await client.post(
+        "/api/v1/admin/backup/restore",
+        headers=adm_headers,
+        files={"file": ("backup.json.enc", backup_bytes, "application/octet-stream")},
+        data={"mode": "merge", "confirmation": "wrong"},
+    )
+    assert no_confirm.status_code == 400
+
+    # Delete patient from DB, then restore it via merge mode
+    import uuid
+    pat_obj = (await db_session.execute(select(Patient).where(Patient.id == uuid.UUID(pat_id)))).scalar_one()
+    await db_session.delete(pat_obj)
+    await db_session.commit()
+    assert (await db_session.execute(select(Patient).where(Patient.id == uuid.UUID(pat_id)))).scalar_one_or_none() is None
+
+    restore_res = await client.post(
+        "/api/v1/admin/backup/restore",
+        headers=adm_headers,
+        files={"file": ("backup.json.enc", backup_bytes, "application/octet-stream")},
+        data={"mode": "merge", "confirmation": "RESTORE"},
+    )
+    assert restore_res.status_code == 200, restore_res.text
+    assert restore_res.json()["inserted"] >= 1
+
+    # Patient is back and transparently decrypts phone_number
+    fetched = await client.get(f"/api/v1/patients/{pat_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["full_name"] == "Restore Me"
+    assert fetched.json()["phone_number"] == "+15557778888"
+
+    # Config export JSON contains NO secret keys
+    cfg_res = await client.get("/api/v1/admin/backup/config/export")
+    assert cfg_res.status_code == 200
+    cfg_json = cfg_res.json()
+    assert cfg_json["secrets_included"] is False
+    assert "SECRET_KEY" not in cfg_json["environment"]
+    assert "ENCRYPTION_KEY_SECRET" not in cfg_json["environment"]
+    assert "BLIND_INDEX_PEPPER" not in cfg_json["environment"]
+
+    # Recovery .env rejects wrong password with 400 (not 401!) and succeeds with valid password
+    bad_rec = await client.post(
+        "/api/v1/admin/backup/config/export-recovery",
+        headers=adm_headers,
+        json={"current_password": "WrongPassword!"},
+    )
+    assert bad_rec.status_code == 400
+
+    good_rec = await client.post(
+        "/api/v1/admin/backup/config/export-recovery",
+        headers=adm_headers,
+        json={"current_password": "AdminPass123!"},
+    )
+    assert good_rec.status_code == 200
+    assert "ENCRYPTION_KEY_SECRET=" in good_rec.text
+    assert "BLIND_INDEX_PEPPER=" in good_rec.text
+    assert "SECRET_KEY=" in good_rec.text
+
+    # Audit events logged
+    for action_name in ("ADMIN_BACKUP_RESTORED", "ADMIN_CONFIG_EXPORTED", "ADMIN_RECOVERY_CONFIG_DOWNLOADED"):
+        row = (await db_session.execute(select(AuditLog).where(AuditLog.action == action_name))).scalars().first()
+        assert row is not None, f"Missing audit log for {action_name}"

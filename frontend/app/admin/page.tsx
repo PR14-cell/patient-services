@@ -94,6 +94,21 @@ interface BackupStatus {
   last_backup_at?: string | null;
   last_backup_size_bytes?: number | null;
   last_backup_filename?: string | null;
+  last_download_at?: string | null;
+  last_restore_at?: string | null;
+}
+
+interface BackupPreview {
+  valid: boolean;
+  encrypted: boolean;
+  schema_version: number;
+  app_version?: string | null;
+  exported_at_utc?: string | null;
+  database_type?: string | null;
+  total_rows: number;
+  table_counts: { table: string; rows: number }[];
+  table_errors: { table: string; error: string }[];
+  includes_users: boolean;
 }
 
 function formatRelativeTime(iso?: string | null): string {
@@ -164,6 +179,21 @@ export default function AdminPage() {
   const [orgSuccessMsg, setOrgSuccessMsg] = useState<string | null>(null);
   const [orgErrorMsg, setOrgErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Restore & Config Export states
+  const restoreFileRef = useRef<HTMLInputElement>(null);
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [restorePreview, setRestorePreview] = useState<BackupPreview | null>(null);
+  const [isPreviewingRestore, setIsPreviewingRestore] = useState(false);
+  const [restoreMode, setRestoreMode] = useState<"merge" | "overwrite">("merge");
+  const [restoreConfirmText, setRestoreConfirmText] = useState("");
+  const [isRestoring, setIsRestoring] = useState(false);
+  const [restoreResult, setRestoreResult] = useState<{ inserted: number; updated: number; skipped: number; mode: string } | null>(null);
+  const [isExportingConfig, setIsExportingConfig] = useState(false);
+  const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [isDownloadingRecovery, setIsDownloadingRecovery] = useState(false);
 
   // Sync initial branding when context loads
   useEffect(() => {
@@ -524,10 +554,10 @@ export default function AdminPage() {
   const handleDownloadBackup = async () => {
     setIsDownloadingBackup(true);
     try {
-      const { blob, response: res } = await apiFetchBlob("/admin/backup/download");
+      const { blob, response: res } = await apiFetchBlob("/admin/backup/download?format=json");
       const disposition = res.headers.get("Content-Disposition") || "";
       const match = disposition.match(/filename="([^"]+)"/);
-      const filename = match ? match[1] : `patient_hub_backup_${Date.now()}.bin`;
+      const filename = match ? match[1] : `patient_hub_backup_${Date.now()}.json.enc`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -542,6 +572,119 @@ export default function AdminPage() {
       showToast(err?.message || "Failed to download backup", "error");
     } finally {
       setIsDownloadingBackup(false);
+    }
+  };
+
+  const handleRestoreFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    setRestoreFile(file);
+    setRestorePreview(null);
+    setRestoreConfirmText("");
+    setRestoreResult(null);
+  };
+
+  const handlePreviewRestore = async () => {
+    if (!restoreFile) return;
+    setIsPreviewingRestore(true);
+    setRestorePreview(null);
+    setRestoreResult(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", restoreFile);
+      const preview = await apiClient<BackupPreview>("/admin/backup/restore/preview", {
+        method: "POST",
+        body: fd,
+      });
+      setRestorePreview(preview);
+    } catch (err: any) {
+      showToast(err?.message || "Could not validate backup file", "error");
+    } finally {
+      setIsPreviewingRestore(false);
+    }
+  };
+
+  const handleExecuteRestore = async () => {
+    if (!restoreFile || restoreConfirmText.trim().toUpperCase() !== "RESTORE") return;
+    setIsRestoring(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", restoreFile);
+      fd.append("mode", restoreMode);
+      fd.append("confirmation", restoreConfirmText.trim().toUpperCase());
+      const res = await apiClient<{ inserted: number; updated: number; skipped: number; mode: string }>(
+        "/admin/backup/restore",
+        { method: "POST", body: fd }
+      );
+      setRestoreResult(res);
+      setRestoreConfirmText("");
+      showToast(
+        `Restore complete: ${res.inserted} added, ${res.updated} updated, ${res.skipped} skipped`,
+        "success"
+      );
+      loadBackupStatus();
+      loadData();
+      window.dispatchEvent(new CustomEvent("organization_updated"));
+      window.dispatchEvent(new CustomEvent("practices_updated"));
+      window.dispatchEvent(new CustomEvent("note_templates_updated"));
+    } catch (err: any) {
+      showToast(err?.message || "Backup restore failed", "error");
+    } finally {
+      setIsRestoring(false);
+    }
+  };
+
+  const handleExportConfig = async () => {
+    setIsExportingConfig(true);
+    try {
+      const { blob, response: res } = await apiFetchBlob("/admin/backup/config/export");
+      const disposition = res.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="([^"]+)"/);
+      const filename = match ? match[1] : `patient_hub_config_${Date.now()}.json`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Config settings downloaded", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to download config settings", "error");
+    } finally {
+      setIsExportingConfig(false);
+    }
+  };
+
+  const handleDownloadRecoveryEnv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recoveryPassword) return;
+    setRecoveryError(null);
+    setIsDownloadingRecovery(true);
+    try {
+      const { blob, response: res } = await apiFetchBlob("/admin/backup/config/export-recovery", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ current_password: recoveryPassword }),
+      });
+      const disposition = res.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="([^"]+)"/);
+      const filename = match ? match[1] : `patient_hub_recovery_${Date.now()}.env`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setShowRecoveryModal(false);
+      setRecoveryPassword("");
+      showToast("Recovery .env downloaded — store it securely", "success");
+    } catch (err: any) {
+      setRecoveryError(err?.message || "Failed to download recovery .env");
+    } finally {
+      setIsDownloadingRecovery(false);
     }
   };
 
@@ -1329,74 +1472,312 @@ export default function AdminPage() {
 
           {/* TAB: DATABASE BACKUP */}
           {activeTab === "backup" && isAdmin && (
-            <div className="bg-white rounded-md border border-slate-200 shadow-xs p-5 max-w-2xl space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="space-y-4 max-w-3xl">
+              {/* Card 1: Status & Download */}
+              <div className="bg-white rounded-md border border-slate-200 shadow-xs p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Database Backup & Status</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Monitor database connectivity and download a full restorable snapshot.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={loadBackupStatus}
+                    disabled={isLoadingBackup}
+                    className="flex items-center gap-1.5 px-2.5 py-1 border border-slate-200 rounded-md bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingBackup ? "animate-spin" : ""}`} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-md border border-slate-200 bg-slate-50 space-y-1">
+                    <div className="text-[11px] font-medium text-slate-500">Database Status</div>
+                    <div className="flex items-center gap-2 font-semibold text-slate-900">
+                      <span className={`w-2 h-2 rounded-full ${backupStatus?.database_healthy ? "bg-emerald-500" : "bg-red-500"}`} />
+                      <span>{backupStatus ? (backupStatus.database_healthy ? "Healthy / Connected" : "Unavailable") : "Checking..."}</span>
+                    </div>
+                    {backupStatus && (
+                      <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                        Engine: {backupStatus.database_type.toUpperCase()}
+                        {backupStatus.latency_ms !== null && backupStatus.latency_ms !== undefined && ` • ${backupStatus.latency_ms.toFixed(1)} ms`}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-md border border-slate-200 bg-slate-50 space-y-1">
+                    <div className="text-[11px] font-medium text-slate-500">Last Backup</div>
+                    {backupStatus?.last_backup_at ? (
+                      <>
+                        <div className="font-semibold text-slate-900 font-mono tabular-nums">
+                          {formatDisplayDateTime(backupStatus.last_backup_at)}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-mono truncate" title={backupStatus.last_backup_filename || ""}>
+                          {backupStatus.last_backup_filename} • {formatBytes(backupStatus.last_backup_size_bytes)}
+                        </div>
+                      </>
+                    ) : backupStatus?.last_download_at ? (
+                      <>
+                        <div className="font-semibold text-slate-900 font-mono tabular-nums">
+                          {formatDisplayDateTime(backupStatus.last_download_at)}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Last downloaded
+                          {backupStatus.last_restore_at && ` • Restored ${formatDisplayDateTime(backupStatus.last_restore_at)}`}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-slate-500">No backup recorded yet</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <span className="text-[11px] text-slate-500">
+                    Downloads a full snapshot (.json.enc) including users, roles, practices, patients, interactions, and audit logs.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isDownloadingBackup}
+                    onClick={handleDownloadBackup}
+                    className="shrink-0 flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isDownloadingBackup ? "Preparing..." : "Download Backup"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Card 2: Restore from Backup */}
+              <div className="bg-white rounded-md border border-slate-200 shadow-xs p-5 space-y-4">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">Database Backup & Status</h2>
+                  <h2 className="text-sm font-semibold text-slate-900">Restore from Backup</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Monitor database connectivity and download an on-demand backup.
+                    Upload a <span className="font-mono">.json.enc</span> or decrypted <span className="font-mono">.json</span> backup file, preview its contents, and restore.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={loadBackupStatus}
-                  disabled={isLoadingBackup}
-                  className="flex items-center gap-1.5 px-2.5 py-1 border border-slate-200 rounded-md bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingBackup ? "animate-spin" : ""}`} />
-                  <span>Refresh</span>
-                </button>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-md border border-slate-200 bg-slate-50 space-y-1">
-                  <div className="text-[11px] font-medium text-slate-500">Database Status</div>
-                  <div className="flex items-center gap-2 font-semibold text-slate-900">
-                    <span className={`w-2 h-2 rounded-full ${backupStatus?.database_healthy ? "bg-emerald-500" : "bg-red-500"}`} />
-                    <span>{backupStatus ? (backupStatus.database_healthy ? "Healthy / Connected" : "Unavailable") : "Checking..."}</span>
-                  </div>
-                  {backupStatus && (
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                      Engine: {backupStatus.database_type.toUpperCase()}
-                      {backupStatus.latency_ms !== null && backupStatus.latency_ms !== undefined && ` • ${backupStatus.latency_ms.toFixed(1)} ms`}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <input
+                    ref={restoreFileRef}
+                    type="file"
+                    accept=".enc,.json"
+                    onChange={handleRestoreFileChange}
+                    className="flex-1 text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:text-xs file:font-medium file:bg-slate-50 file:text-slate-700 hover:file:bg-slate-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={!restoreFile || isPreviewingRestore}
+                    onClick={handlePreviewRestore}
+                    className="shrink-0 flex items-center justify-center gap-1.5 px-3.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 rounded-md text-xs font-medium transition cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{isPreviewingRestore ? "Validating..." : "Validate & Preview"}</span>
+                  </button>
+                </div>
+
+                {restoreResult && (
+                  <div className="p-3 rounded-md border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                    <div>
+                      <div className="font-semibold">Restore completed ({restoreResult.mode} mode)</div>
+                      <div className="font-mono text-[11px] mt-0.5 tabular-nums">
+                        {restoreResult.inserted} added • {restoreResult.updated} updated • {restoreResult.skipped} skipped
+                      </div>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                <div className="p-3 rounded-md border border-slate-200 bg-slate-50 space-y-1">
-                  <div className="text-[11px] font-medium text-slate-500">Last Saved Backup</div>
-                  {backupStatus?.last_backup_at ? (
-                    <>
-                      <div className="font-semibold text-slate-900 font-mono tabular-nums">
-                        {formatDisplayDateTime(backupStatus.last_backup_at)}
+                {restorePreview && (
+                  <div className="p-4 rounded-md border border-slate-200 bg-slate-50 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-slate-900">Backup Validated</span>
+                        <span className="text-slate-500 ml-2 font-mono text-[11px] tabular-nums">
+                          {restorePreview.exported_at_utc ? formatDisplayDateTime(restorePreview.exported_at_utc) : "Unknown date"}
+                          {restorePreview.database_type && ` • ${restorePreview.database_type.toUpperCase()}`}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 font-mono truncate" title={backupStatus.last_backup_filename || ""}>
-                        {backupStatus.last_backup_filename} • {formatBytes(backupStatus.last_backup_size_bytes)}
+                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono font-semibold text-[10px] tabular-nums">
+                        {restorePreview.total_rows} total rows
+                      </span>
+                    </div>
+
+                    {restorePreview.table_errors.length > 0 && (
+                      <div className="p-2 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
+                        Warning: This backup recorded read errors on {restorePreview.table_errors.map((e) => e.table).join(", ")}.
                       </div>
-                    </>
-                  ) : (
-                    <div className="text-slate-500">No saved backup file found</div>
-                  )}
-                </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                      {restorePreview.table_counts.map((tc) => (
+                        <div
+                          key={tc.table}
+                          className="flex items-center justify-between px-2 py-1 rounded bg-white border border-slate-200 text-[11px]"
+                        >
+                          <span className="font-mono text-slate-600 truncate mr-2">{tc.table}</span>
+                          <span className="font-mono font-semibold text-slate-900 tabular-nums">{tc.rows}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className={`flex items-start gap-2 p-2.5 rounded-md border cursor-pointer ${restoreMode === "merge" ? "bg-white border-blue-500 ring-1 ring-blue-500" : "bg-white border-slate-200"}`}>
+                        <input
+                          type="radio"
+                          name="restoreMode"
+                          checked={restoreMode === "merge"}
+                          onChange={() => setRestoreMode("merge")}
+                          className="mt-0.5"
+                        />
+                        <div>
+                          <div className="font-medium text-slate-900">Merge (Recommended)</div>
+                          <div className="text-[11px] text-slate-500">Adds missing records only. Existing data is untouched.</div>
+                        </div>
+                      </label>
+                      <label className={`flex items-start gap-2 p-2.5 rounded-md border cursor-pointer ${restoreMode === "overwrite" ? "bg-white border-amber-500 ring-1 ring-amber-500" : "bg-white border-slate-200"}`}>
+                        <input
+                          type="radio"
+                          name="restoreMode"
+                          checked={restoreMode === "overwrite"}
+                          onChange={() => setRestoreMode("overwrite")}
+                          className="mt-0.5"
+                        />
+                        <div>
+                          <div className="font-medium text-slate-900">Overwrite matching</div>
+                          <div className="text-[11px] text-slate-500">Updates records matching backup IDs. Audit logs stay append-only.</div>
+                        </div>
+                      </label>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={restoreConfirmText}
+                        onChange={(e) => setRestoreConfirmText(e.target.value)}
+                        placeholder='Type RESTORE to confirm'
+                        className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      />
+                      <button
+                        type="button"
+                        disabled={isRestoring || restoreConfirmText.trim().toUpperCase() !== "RESTORE"}
+                        onClick={handleExecuteRestore}
+                        className="shrink-0 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-md text-xs font-medium transition cursor-pointer"
+                      >
+                        {isRestoring ? "Restoring..." : "Restore Backup"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-3">
-                <span className="text-[11px] text-slate-500">
-                  Downloads a safe snapshot directly from the server and records an audit log entry.
-                </span>
-                <button
-                  type="button"
-                  disabled={isDownloadingBackup}
-                  onClick={handleDownloadBackup}
-                  className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{isDownloadingBackup ? "Preparing..." : "Download Backup"}</span>
-                </button>
+              {/* Card 3: App Configuration Settings Export */}
+              <div className="bg-white rounded-md border border-slate-200 shadow-xs p-5 space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">Configuration Settings</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Save your app configuration and recovery environment file so you can restore the app on a new server.
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-[11px] text-slate-500">
+                    <span className="font-medium text-slate-700">Config JSON:</span> non-secret runtime settings, timezone, CORS, branding, practices, teams, and note templates.
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isExportingConfig}
+                    onClick={handleExportConfig}
+                    className="shrink-0 flex items-center justify-center gap-1.5 px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 rounded-md text-xs font-medium transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isExportingConfig ? "Exporting..." : "Download Config (.json)"}</span>
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-[11px] text-slate-500">
+                    <span className="font-medium text-slate-700">Recovery .env:</span> includes the required environment keys to decrypt backups on a fresh install. Password verification required.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoveryPassword("");
+                      setRecoveryError(null);
+                      setShowRecoveryModal(true);
+                    }}
+                    className="shrink-0 flex items-center justify-center gap-1.5 px-3 py-1.5 border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-md text-xs font-medium transition cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Download Recovery .env</span>
+                  </button>
+                </div>
               </div>
             </div>
           )}
         </div>
+
+        {/* MODAL: CONFIRM PASSWORD FOR RECOVERY .ENV */}
+        {showRecoveryModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+            <form
+              onSubmit={handleDownloadRecoveryEnv}
+              className="w-full max-w-sm bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden"
+            >
+              <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
+                <h3 className="font-semibold text-xs">Confirm Password</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowRecoveryModal(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3 text-xs">
+                <p className="text-slate-600">
+                  Store the downloaded <span className="font-mono">.env</span> file in a password manager or encrypted vault. It is required to restore backups onto a new server.
+                </p>
+                {recoveryError && (
+                  <div className="p-2 rounded bg-red-50 border border-red-200 text-red-700 text-[11px]">
+                    {recoveryError}
+                  </div>
+                )}
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Your current password</label>
+                  <input
+                    type="password"
+                    required
+                    autoFocus
+                    value={recoveryPassword}
+                    onChange={(e) => setRecoveryPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  />
+                </div>
+              </div>
+              <div className="p-3 bg-slate-50 border-t flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRecoveryModal(false)}
+                  className="px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-700 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isDownloadingRecovery || !recoveryPassword}
+                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium"
+                >
+                  {isDownloadingRecovery ? "Downloading..." : "Download Recovery .env"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* MODAL: ADD / EDIT PRACTICE */}
         {modalType === "practice" && (
