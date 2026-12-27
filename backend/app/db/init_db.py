@@ -82,34 +82,35 @@ async def seed_roles_and_permissions(db: AsyncSession) -> None:
     if bind is not None and bind.dialect.name == "postgresql":
         await db.execute(text("SELECT pg_advisory_xact_lock(74190262)"))
 
-    # 1. Seed Permissions
+    # 1. Seed Permissions in bulk (single SELECT)
+    existing_perms = {
+        p.permission_key: p for p in (await db.execute(select(Permission))).scalars().all()
+    }
     for perm_key, desc in DEFAULT_PERMISSIONS:
-        stmt = select(Permission).where(Permission.permission_key == perm_key)
-        existing = (await db.execute(stmt)).scalar_one_or_none()
-        if not existing:
+        if perm_key not in existing_perms:
             perm = Permission(permission_key=perm_key, description=desc)
             db.add(perm)
+            existing_perms[perm_key] = perm
     await db.flush()
 
-    # 2. Seed Roles
+    # 2. Seed Roles in bulk (single SELECT)
+    existing_roles = {
+        r.name: r
+        for r in (await db.execute(select(Role).options(selectinload(Role.permissions)))).scalars().all()
+    }
     for role_name, role_desc, is_system, role_perms in DEFAULT_ROLES:
-        stmt = select(Role).options(selectinload(Role.permissions)).where(Role.name == role_name)
-        existing_role = (await db.execute(stmt)).scalar_one_or_none()
-
-        perm_objs = (
-            await db.execute(select(Permission).where(Permission.permission_key.in_(role_perms)))
-        ).scalars().all()
-
+        perm_objs = [existing_perms[k] for k in role_perms if k in existing_perms]
+        existing_role = existing_roles.get(role_name)
         if not existing_role:
             new_role = Role(
                 name=role_name,
                 description=role_desc,
                 is_system_role=is_system,
-                permissions=list(perm_objs),
+                permissions=perm_objs,
             )
             db.add(new_role)
         else:
-            existing_role.permissions = list(perm_objs)
+            existing_role.permissions = perm_objs
     await db.flush()
 
     # 3. Seed Default Organization (clean, zero sample contact data)

@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -14,7 +14,7 @@ from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
 from app.models.user import User
 from app.permissions.rbac import get_user_permissions, require_permission
-from app.schemas.follow_up import FollowUpQueueResponse, FollowUpTaskCreate, FollowUpTaskRead
+from app.schemas.follow_up import FollowUpCountsResponse, FollowUpQueueResponse, FollowUpTaskCreate, FollowUpTaskRead
 from app.services.audit_service import record_audit_event
 from app.services.interaction_service import get_current_work_date
 
@@ -64,6 +64,39 @@ def _to_task_read(
         completed_at=t.completed_at,
         resolution_interaction_id=t.resolution_interaction_id,
         created_at=t.created_at,
+    )
+
+
+@router.get("/counts", response_model=FollowUpCountsResponse, summary="Get Lightweight Follow-up Queue Counts")
+async def get_follow_up_counts(
+    practice_id: Optional[uuid.UUID] = Query(None),
+    scope: str = Query("mine", pattern="^(mine|team|all)$"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("followups:read")),
+):
+    """Returns overdue / due-today / upcoming counts in one SQL aggregation without loading PHI."""
+    today = get_current_work_date()
+    perms = get_user_permissions(current_user)
+    can_view_all = "production:read:team" in perms or "production:read:all" in perms or "followups:manage" in perms
+
+    stmt = select(
+        func.coalesce(func.sum(case((FollowUpTask.due_date < today, 1), else_=0)), 0).label("overdue_count"),
+        func.coalesce(func.sum(case((FollowUpTask.due_date == today, 1), else_=0)), 0).label("due_today_count"),
+        func.coalesce(func.sum(case((FollowUpTask.due_date > today, 1), else_=0)), 0).label("upcoming_count"),
+        func.count(FollowUpTask.id).label("total_count"),
+    ).where(FollowUpTask.status == "Pending")
+
+    if not (scope in ("team", "all") and can_view_all):
+        stmt = stmt.where(FollowUpTask.assigned_user_id == current_user.id)
+    if practice_id:
+        stmt = stmt.where(FollowUpTask.practice_id == practice_id)
+
+    row = (await db.execute(stmt)).one()
+    return FollowUpCountsResponse(
+        overdue_count=int(row.overdue_count or 0),
+        due_today_count=int(row.due_today_count or 0),
+        upcoming_count=int(row.upcoming_count or 0),
+        total_count=int(row.total_count or 0),
     )
 
 

@@ -72,13 +72,14 @@ def auto_fit_columns(ws, min_width=12, max_width=50):
         top=Side(style="thin", color="E2E8F0"),
         bottom=Side(style="thin", color="E2E8F0"),
     )
+    data_font = Font(name="Calibri", size=10)
     for col in ws.columns:
         col_letter = get_column_letter(col[0].column)
         max_len = 0
         for cell in col:
             cell.border = thin_border
             if cell.row != 1:
-                cell.font = Font(name="Calibri", size=10)
+                cell.font = data_font
             if cell.value:
                 max_len = max(max_len, len(str(cell.value)))
         ws.column_dimensions[col_letter].width = min(max(max_len + 3, min_width), max_width)

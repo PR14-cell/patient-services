@@ -49,3 +49,10 @@ class FollowUpQueueResponse(BaseModel):
     due_today: list[FollowUpTaskRead] = []
     upcoming: list[FollowUpTaskRead] = []
     total_count: int = 0
+
+
+class FollowUpCountsResponse(BaseModel):
+    overdue_count: int = 0
+    due_today_count: int = 0
+    upcoming_count: int = 0
+    total_count: int = 0

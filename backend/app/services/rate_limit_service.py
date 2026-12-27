@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 import uuid
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.otp import LoginOTPChallenge
@@ -21,36 +21,28 @@ async def check_login_rate_limit(
     identifier: str,
     ip_address: str,
 ) -> Tuple[bool, int]:
-    """Checks failed login attempts across (identifier, ip), per-IP, and per-identifier windows."""
+    """Checks failed login attempts across (identifier, ip), per-IP, and per-identifier windows in 1 query."""
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=WINDOW_MINUTES)
     clean_id = identifier.lower().strip()
 
-    pair_query = select(func.count(LoginAttempt.id)).where(
-        LoginAttempt.identifier == clean_id,
-        LoginAttempt.ip_address == ip_address,
+    stmt = select(
+        func.coalesce(
+            func.sum(case((and_(LoginAttempt.identifier == clean_id, LoginAttempt.ip_address == ip_address), 1), else_=0)),
+            0,
+        ).label("pair_failed"),
+        func.coalesce(func.sum(case((LoginAttempt.identifier == clean_id, 1), else_=0)), 0).label("id_failed"),
+        func.coalesce(func.sum(case((LoginAttempt.ip_address == ip_address, 1), else_=0)), 0).label("ip_failed"),
+    ).where(
         LoginAttempt.is_successful.is_(False),
         LoginAttempt.attempted_at >= cutoff,
+        or_(LoginAttempt.identifier == clean_id, LoginAttempt.ip_address == ip_address),
     )
-    pair_failed_count = (await db.execute(pair_query)).scalar() or 0
-
-    id_query = select(func.count(LoginAttempt.id)).where(
-        LoginAttempt.identifier == clean_id,
-        LoginAttempt.is_successful.is_(False),
-        LoginAttempt.attempted_at >= cutoff,
-    )
-    id_failed_count = (await db.execute(id_query)).scalar() or 0
-
-    ip_query = select(func.count(LoginAttempt.id)).where(
-        LoginAttempt.ip_address == ip_address,
-        LoginAttempt.is_successful.is_(False),
-        LoginAttempt.attempted_at >= cutoff,
-    )
-    ip_failed_count = (await db.execute(ip_query)).scalar() or 0
+    row = (await db.execute(stmt)).one()
 
     if (
-        pair_failed_count >= MAX_FAILED_ATTEMPTS
-        or ip_failed_count >= MAX_IP_FAILED_ATTEMPTS
-        or id_failed_count >= MAX_ID_FAILED_ATTEMPTS
+        (row.pair_failed or 0) >= MAX_FAILED_ATTEMPTS
+        or (row.ip_failed or 0) >= MAX_IP_FAILED_ATTEMPTS
+        or (row.id_failed or 0) >= MAX_ID_FAILED_ATTEMPTS
     ):
         return False, WINDOW_MINUTES * 60
 

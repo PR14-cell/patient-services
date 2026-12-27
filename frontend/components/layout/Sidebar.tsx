@@ -33,9 +33,9 @@ export function Sidebar({ onOpenInteractionModal, onOpenAccountModal, onOpenShor
 
   const loadFollowUpBadge = useCallback(async () => {
     try {
-      const q = await apiClient.get<{ overdue?: unknown[]; due_today?: unknown[] }>("/follow-ups/queue");
-      setOverdueCount(q?.overdue?.length || 0);
-      setDueTodayCount(q?.due_today?.length || 0);
+      const c = await apiClient.get<{ overdue_count?: number; due_today_count?: number }>("/follow-ups/counts");
+      setOverdueCount(c?.overdue_count || 0);
+      setDueTodayCount(c?.due_today_count || 0);
     } catch {
       // Ignore silently in sidebar badge
     }

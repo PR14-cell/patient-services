@@ -3,7 +3,7 @@ import re
 import uuid
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -172,12 +172,49 @@ async def quick_patient_lookup(
         .options(
             selectinload(Patient.practice),
             selectinload(Patient.follow_up_tasks),
-            selectinload(Patient.interactions).selectinload(PatientInteraction.employee),
         )
         .where(Patient.is_active.is_(True), or_(*conditions))
         .limit(10)
     )
     patients = (await db.execute(stmt)).scalars().all()
+
+    # Fetch only the latest 1 interaction per matched patient (avoids loading full histories)
+    latest_by_patient: dict[uuid.UUID, LastInteractionSummary] = {}
+    patient_ids = [p.id for p in patients]
+    if patient_ids:
+        rn_subq = (
+            select(
+                PatientInteraction.id.label("int_id"),
+                PatientInteraction.patient_id.label("patient_id"),
+                func.row_number()
+                .over(
+                    partition_by=PatientInteraction.patient_id,
+                    order_by=PatientInteraction.interaction_timestamp.desc(),
+                )
+                .label("rn"),
+            )
+            .where(PatientInteraction.patient_id.in_(patient_ids))
+            .subquery()
+        )
+        latest_rows = (
+            await db.execute(
+                select(PatientInteraction, User.full_name)
+                .join(rn_subq, PatientInteraction.id == rn_subq.c.int_id)
+                .outerjoin(User, PatientInteraction.employee_id == User.id)
+                .where(rn_subq.c.rn == 1)
+            )
+        ).all()
+        for inter, emp_name in latest_rows:
+            latest_by_patient[inter.patient_id] = LastInteractionSummary(
+                id=inter.id,
+                work_date=inter.work_date,
+                call_direction=inter.call_direction,
+                attempt_number=inter.attempt_number,
+                call_outcome=inter.call_outcome,
+                notes=inter.notes,
+                employee_name=emp_name or "Unknown",
+                interaction_timestamp=inter.interaction_timestamp,
+            )
 
     results = []
     for p in patients:
@@ -197,21 +234,6 @@ async def quick_patient_lookup(
             if t.status == "Pending"
         ]
 
-        # Latest interaction
-        last_int = None
-        if p.interactions:
-            latest = p.interactions[0]
-            last_int = LastInteractionSummary(
-                id=latest.id,
-                work_date=latest.work_date,
-                call_direction=latest.call_direction,
-                attempt_number=latest.attempt_number,
-                call_outcome=latest.call_outcome,
-                notes=latest.notes,
-                employee_name=latest.employee.full_name if latest.employee else "Unknown",
-                interaction_timestamp=latest.interaction_timestamp,
-            )
-
         results.append(
             PatientLookupResult(
                 id=p.id,
@@ -225,7 +247,7 @@ async def quick_patient_lookup(
                 account_number=_decrypt_account_number(p),
                 account_number_masked=masked,
                 open_follow_ups=open_tasks,
-                last_interaction=last_int,
+                last_interaction=latest_by_patient.get(p.id),
             )
         )
 
@@ -479,6 +501,23 @@ async def import_patients_csv(
     practice_by_code = {p.practice_code.upper(): p.id for p in practices}
     default_practice_id = practices[0].id
 
+    # Prefetch all existing account_number_bindex matches in one query (avoids per-row N+1 SELECTs)
+    candidate_bindexes = {
+        compute_blind_index(str(r.get("account_number") or "").strip())
+        for r in rows
+        if isinstance(r, dict) and str(r.get("account_number") or "").strip()
+    }
+    existing_bindexes: set[str] = set()
+    if candidate_bindexes:
+        existing_rows = (
+            await db.execute(
+                select(Patient.account_number_bindex).where(
+                    Patient.account_number_bindex.in_(list(candidate_bindexes))
+                )
+            )
+        ).scalars().all()
+        existing_bindexes = {b for b in existing_rows if b}
+
     created_count = 0
     errors = []
     seen_bindexes = set()
@@ -503,8 +542,7 @@ async def import_patients_csv(
             if bindex in seen_bindexes:
                 errors.append({"row": idx, "error": f"Duplicate account_number in CSV ({acc_raw})"})
                 continue
-            dup = (await db.execute(select(Patient.id).where(Patient.account_number_bindex == bindex))).scalar_one_or_none()
-            if dup:
+            if bindex in existing_bindexes:
                 errors.append({"row": idx, "error": f"Duplicate account_number ({acc_raw})"})
                 continue
             seen_bindexes.add(bindex)
