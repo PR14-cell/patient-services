@@ -17,6 +17,14 @@ export function middleware(req: NextRequest) {
     const proto = (req.headers.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase();
 
     if (!isLocalProbe && proto === "http") {
+      const forwardedHost = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "")
+        .split(",")[0]
+        .trim();
+      const safeHostPattern = /^(\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(:\d{1,5})?$/;
+      if (forwardedHost && safeHostPattern.test(forwardedHost)) {
+        const redirectTarget = new URL(`https://${forwardedHost}${pathname}${req.nextUrl.search}`);
+        return NextResponse.redirect(redirectTarget, 308);
+      }
       const httpsUrl = req.nextUrl.clone();
       httpsUrl.protocol = "https:";
       return NextResponse.redirect(httpsUrl, 308);

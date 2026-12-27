@@ -64,7 +64,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
         )
         # Send HSTS over HTTPS or behind a TLS-terminating reverse proxy
-        proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
+        proto = request.headers.get("X-Forwarded-Proto", request.url.scheme).split(",")[0].strip().lower()
         if proto == "https":
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         # Prevent shared browsers or proxies from caching PHI API responses

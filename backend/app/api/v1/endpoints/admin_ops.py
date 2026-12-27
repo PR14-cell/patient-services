@@ -741,13 +741,13 @@ async def export_recovery_env(
         f"COOKIE_DOMAIN={_env_quote(settings.COOKIE_DOMAIN or '')}",
         f"COOKIE_SAMESITE={_env_quote(settings.COOKIE_SAMESITE)}",
         f"COOKIE_SECURE={str(bool(settings.COOKIE_SECURE)).lower() if settings.COOKIE_SECURE is not None else ''}",
+        f"FORCE_HTTPS={str(bool(settings.FORCE_HTTPS)).lower()}",
         "",
         "# Database Connection (set these to your target server credentials)",
         "# POSTGRES_DB=patient_hub_db",
         "# POSTGRES_USER=hub_admin",
         "# POSTGRES_PASSWORD=<set-your-db-password>",
-        "# BACKEND_PORT=8100",
-        "# FRONTEND_PORT=3100",
+        "# PROXY_NETWORK=ix-nginx-proxy-manager_default",
         "",
     ]
 

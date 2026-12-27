@@ -5,14 +5,20 @@ const BACKEND_URL = (process.env.INTERNAL_API_URL || "http://backend:8000").repl
 
 export async function GET(req: NextRequest) {
   try {
+    const fwdHeaders: Record<string, string> = {
+      cookie: req.headers.get("cookie") || "",
+      "X-Requested-With": "XMLHttpRequest",
+    };
+    const proto = req.headers.get("x-forwarded-proto");
+    if (proto) fwdHeaders["X-Forwarded-Proto"] = proto;
+    const reqId = req.headers.get("x-request-id");
+    if (reqId) fwdHeaders["X-Request-ID"] = reqId;
+
     const res = await fetch(`${BACKEND_URL}/api/v1/organization`, {
-      headers: {
-        cookie: req.headers.get("cookie") || "",
-        "X-Requested-With": "XMLHttpRequest",
-      },
+      headers: fwdHeaders,
       cache: "no-store",
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({ detail: res.statusText || "Request failed" }));
     return NextResponse.json(data, { status: res.status });
   } catch {
     return NextResponse.json(
@@ -33,6 +39,10 @@ export async function PATCH(req: NextRequest) {
       cookie: req.headers.get("cookie") || "",
       "X-Requested-With": "XMLHttpRequest",
     };
+    const proto = req.headers.get("x-forwarded-proto");
+    if (proto) headers["X-Forwarded-Proto"] = proto;
+    const reqId = req.headers.get("x-request-id");
+    if (reqId) headers["X-Request-ID"] = reqId;
     if (csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;
     }

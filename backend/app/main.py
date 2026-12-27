@@ -3,6 +3,7 @@ import logging
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api.deps import validate_csrf
 from app.api.v1.router import api_router
@@ -53,11 +54,45 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# 1. Correlation & Security Headers Middleware
+_CSRF_EXEMPT_PATHS = {
+    "/api/v1/auth/login",
+    "/api/v1/auth/otp/verify",
+    "/api/v1/auth/otp/resend",
+    "/api/v1/auth/forgot-password",
+    "/api/v1/auth/verify-email",
+    "/api/v1/auth/reset-password/backup-code",
+    "/api/v1/auth/reset-password/token",
+    "/api/v1/installation/setup",
+    "/api/v1/health",
+    "/api/v1/health/live",
+    "/api/v1/health/ready",
+    "/api/v1/openapi.json",
+    "/api/v1/docs",
+    "/api/v1/redoc",
+}
+
+
+class CSRFMiddleware(BaseHTTPMiddleware):
+    """Global Double Submit Cookie CSRF check for mutating requests."""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.url.path not in _CSRF_EXEMPT_PATHS:
+            try:
+                validate_csrf(request)
+            except Exception as exc:
+                return JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={"detail": str(exc.detail) if hasattr(exc, "detail") else "CSRF validation failed."},
+                )
+        return await call_next(request)
+
+
+# Middleware execution order (outermost -> innermost; Starlette runs add_middleware LIFO):
+# CORSMiddleware -> RequestIDMiddleware -> SecurityHeadersMiddleware -> CSRFMiddleware -> Routes
+# This ensures CSRF 403 rejections still carry X-Request-ID and strict security/no-store headers.
+app.add_middleware(CSRFMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestIDMiddleware)
-
-# 2. CORS Middleware with Explicit Methods & Headers
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS if isinstance(settings.CORS_ORIGINS, list) else [settings.CORS_ORIGINS],
@@ -66,39 +101,6 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "X-Requested-With", "X-Request-ID"],
 )
-
-
-# 3. Global CSRF Verification Hook for Mutating HTTP Requests
-@app.middleware("http")
-async def csrf_middleware(request: Request, call_next):
-    # Exempt public entrypoints
-    exempt_paths = {
-        "/api/v1/auth/login",
-        "/api/v1/auth/otp/verify",
-        "/api/v1/auth/otp/resend",
-        "/api/v1/auth/forgot-password",
-        "/api/v1/auth/verify-email",
-        "/api/v1/auth/reset-password/backup-code",
-        "/api/v1/auth/reset-password/token",
-        "/api/v1/installation/setup",
-        "/api/v1/health",
-        "/api/v1/health/live",
-        "/api/v1/health/ready",
-        "/api/v1/openapi.json",
-        "/api/v1/docs",
-        "/api/v1/redoc",
-    }
-    if request.url.path not in exempt_paths:
-        try:
-            validate_csrf(request)
-        except Exception as exc:
-            return JSONResponse(
-                status_code=status.HTTP_403_FORBIDDEN,
-                content={"detail": str(exc.detail) if hasattr(exc, "detail") else "CSRF validation failed."},
-            )
-
-    response = await call_next(request)
-    return response
 
 
 # 4. Global Exception Sanitization

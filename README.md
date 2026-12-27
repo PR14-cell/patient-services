@@ -82,19 +82,26 @@ Patient Services Operations Hub is a healthcare operations and daily production 
    ```
    (Or click **Update** in Dockge/Portainer—`docker-compose.yml` uses `pull_policy: always` with the pre-built GHCR images.)
 
-### URLs & Default Ports
+### Reverse Proxy & Networking (HTTPS Only)
 
-All services bind to `0.0.0.0` and the frontend proxies API requests through same-origin `/api/v1`, so the app works from `localhost`, any LAN IP, any public IP, or behind a reverse proxy without CORS issues.
+No plain HTTP ports are published on the host (`0.0.0.0`) by default—only internal container ports are exposed (`frontend:3001`, `backend:8000`). Attach Nginx Proxy Manager (or your reverse proxy) to the external network configured by `PROXY_NETWORK` (default: `ix-nginx-proxy-manager_default`):
 
-- **Frontend:** `http://<host-or-ip>:3100` (configurable via `FRONTEND_PORT`, unauthenticated users redirect directly to `/login`, or `/setup` on first launch)
-- **Backend Health:** `http://<host-or-ip>:8100/api/v1/health` (configurable via `BACKEND_PORT`)
-- **API Docs:** `http://<host-or-ip>:8100/api/v1/docs`
+- **Scheme:** `http`
+- **Forward Hostname / IP:** `patient_hub_frontend`
+- **Forward Port:** `3001`
+- **Force SSL:** `ON`
+
+To use the optional bundled Caddy TLS proxy instead of Nginx Proxy Manager:
+```bash
+docker compose --profile caddy up -d
+```
 
 ### Key Environment Variables
 
 | Variable | Description |
 | :--- | :--- |
-| `FRONTEND_PORT`, `BACKEND_PORT` | Host ports exposed by Docker Compose (defaults: `3100` / `8100`) |
+| `PROXY_NETWORK` | External Docker network shared with Nginx Proxy Manager (default: `ix-nginx-proxy-manager_default`) |
+| `FORCE_HTTPS` | Redirect/reject plain HTTP traffic forwarded by the proxy (default: `true`) |
 | `APP_ENV` | `development` or `production` (enforces non-default secrets and strict DB startup in production) |
 | `REPORTING_TIMEZONE` | Organization work-date timezone (default: `America/New_York`) |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL connection credentials |

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
+    _is_trusted_proxy,
     clear_auth_cookies,
     ensure_utc,
     get_client_ip,
@@ -74,7 +75,7 @@ from app.services.rate_limit_service import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication & Sessions"])
 
-DUMMY_ARGON2_HASH = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$RdescudvJCsgqlfreSAeYQ"
+DUMMY_ARGON2_HASH = "$argon2id$v=19$m=65536,t=3,p=4$qpjzAOBe/TmHSH4IEq+wtw$oJZnReRP5xSwDnS+NkkMmw3sL9WEyx7l954lo/zwGEg"
 
 
 def _build_user_dict(user: User) -> dict:
@@ -120,6 +121,14 @@ def _resolve_base_url(request: Request, configured_base_url: str) -> str:
     origin = request.headers.get("Origin")
     if origin and (origin.startswith("http://") or origin.startswith("https://")):
         return origin.rstrip("/")
+    peer_ip = request.client.host if request.client else ""
+    if peer_ip and _is_trusted_proxy(peer_ip):
+        fwd_host = request.headers.get("X-Forwarded-Host", "").split(",")[0].strip()
+        if fwd_host:
+            fwd_proto = request.headers.get("X-Forwarded-Proto", "https").split(",")[0].strip().lower()
+            if fwd_proto not in ("http", "https"):
+                fwd_proto = "https"
+            return f"{fwd_proto}://{fwd_host}".rstrip("/")
     return str(request.base_url).rstrip("/")
 
 
