@@ -14,7 +14,7 @@ export function Header({ onOpenInteractionModal: _onOpenInteractionModal }: Head
   const { lockWorkstation, logout } = useAuth();
   const { currentWorkDate, reportingTimezone } = useOrganization();
 
-  // Standardize work date display to YYYY-MM-DD across header, pickers, and tables
+  // Standardize work date display to MM/DD/YYYY across the app
   const formattedDate = React.useMemo(() => {
     if (!currentWorkDate) return "Loading...";
     return formatDisplayDate(currentWorkDate);

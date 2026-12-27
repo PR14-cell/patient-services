@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { apiClient } from "@/lib/api";
+import { formatDisplayDate } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
@@ -589,7 +590,7 @@ export function InteractionModal({
                 {step === "interaction" && "Log Interaction"}
               </h2>
               <p className="text-[11px] text-slate-400 font-mono">
-                {organizationName || "Patient Services Hub"} • Work Date: {currentWorkDate}
+                {organizationName || "Patient Services Hub"} • Work Date: {formatDisplayDate(currentWorkDate)}
               </p>
             </div>
           </div>
@@ -725,7 +726,7 @@ export function InteractionModal({
                           {pat.last_interaction && (
                             <div className="mt-1.5 text-[10px] bg-slate-50 p-1.5 rounded border border-slate-200 text-slate-700">
                               <span className="font-semibold text-slate-900">Last Touch:</span>{" "}
-                              <span className="font-mono tabular-nums">{pat.last_interaction.work_date}</span> • {pat.last_interaction.call_direction} (Attempt #{pat.last_interaction.attempt_number}) •{" "}
+                              <span className="font-mono tabular-nums">{formatDisplayDate(pat.last_interaction.work_date)}</span> • {pat.last_interaction.call_direction} (Attempt #{pat.last_interaction.attempt_number}) •{" "}
                               <span className="font-medium text-blue-700">{pat.last_interaction.call_outcome}</span>
                               <div className="italic text-slate-600 truncate mt-0.5">
                                 &quot;{pat.last_interaction.notes}&quot;
@@ -989,7 +990,7 @@ export function InteractionModal({
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-mono text-[11px] font-semibold text-slate-800 tabular-nums">
-                              {log.work_date}
+                              {formatDisplayDate(log.work_date)}
                             </span>
                             <span className="text-[10px] text-slate-400 font-mono tabular-nums">
                               {new Date(log.interaction_timestamp).toLocaleTimeString([], {
@@ -1035,7 +1036,7 @@ export function InteractionModal({
               </div>
               <div>
                 <span className="text-slate-500">Work Date:</span>
-                <div className="text-slate-900 font-medium font-mono tabular-nums">{currentWorkDate}</div>
+                <div className="text-slate-900 font-medium font-mono tabular-nums">{formatDisplayDate(currentWorkDate)}</div>
               </div>
             </div>
 

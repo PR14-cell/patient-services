@@ -7,6 +7,7 @@ import { apiClient } from "@/lib/api";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
 import { useInteractionModal } from "@/components/interactions/InteractionModalContext";
+import { formatDisplayDate } from "@/lib/date";
 import { DateRangePresets } from "@/components/ui/DateRangePresets";
 import {
   PhoneCall,
@@ -166,7 +167,7 @@ function EmployeeDashboardContent() {
                   Welcome, {user?.full_name}
                 </h1>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {organizationName || "Patient Services Hub"} • <span className="font-mono tabular-nums">{currentWorkDate}</span>
+                  {organizationName || "Patient Services Hub"} • <span className="font-mono tabular-nums">{formatDisplayDate(currentWorkDate)}</span>
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

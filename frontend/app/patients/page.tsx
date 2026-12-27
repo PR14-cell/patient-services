@@ -523,7 +523,7 @@ function PatientsContent() {
                           <span className="text-xs font-semibold text-slate-900">
                             Attempt #{item.attempt_number} • {item.call_direction}
                           </span>
-                          <span className="text-xs text-slate-500 font-mono tabular-nums">({item.work_date})</span>
+                          <span className="text-xs text-slate-500 font-mono tabular-nums">({formatDisplayDate(item.work_date)})</span>
                         </div>
                         <span className="text-[10px] font-mono text-slate-400 tabular-nums">
                           {new Date(item.interaction_timestamp).toLocaleTimeString()}
@@ -545,7 +545,7 @@ function PatientsContent() {
                   <div key={appt.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
                     <div>
                       <div className="font-semibold text-slate-900 font-mono tabular-nums">
-                        {appt.appointment_date} {appt.appointment_time && `at ${appt.appointment_time}`}
+                        {formatDisplayDate(appt.appointment_date)} {appt.appointment_time && `at ${appt.appointment_time}`}
                       </div>
                       {appt.practice_name && <div className="text-slate-500 text-[11px]">{appt.practice_name}</div>}
                       {appt.notes && <p className="text-slate-600 text-[11px] mt-1">{appt.notes}</p>}

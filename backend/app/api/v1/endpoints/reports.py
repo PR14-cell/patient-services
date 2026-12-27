@@ -239,7 +239,7 @@ async def export_interaction_history_csv(
         phone_out = raw_phone if can_export_all else (f"***-{raw_phone[-4:]}" if len(raw_phone) >= 4 else "")
         acc = format_export_account_number(p, include_full=can_export_all)
         writer.writerow([
-            str(item.work_date),
+            item.work_date.strftime("%m/%d/%Y") if item.work_date else "",
             _format_local_time(item.interaction_timestamp),
             sanitize_for_spreadsheet(p.record_code if p and p.record_code else ""),
             sanitize_for_spreadsheet(p.full_name if p else "Unknown"),
@@ -329,7 +329,7 @@ async def export_daily_production_csv(
         inter = item.interaction
         acc = format_export_account_number(p, include_full=can_export_all)
         writer.writerow([
-            str(item.work_date),
+            item.work_date.strftime("%m/%d/%Y") if item.work_date else "",
             sanitize_for_spreadsheet(e.email if e else "Unknown"),
             sanitize_for_spreadsheet(p.record_code if p and p.record_code else ""),
             sanitize_for_spreadsheet(p.full_name if p else "Unknown"),

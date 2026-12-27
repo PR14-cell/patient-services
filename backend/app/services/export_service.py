@@ -136,7 +136,7 @@ def generate_interaction_history_excel(
             sanitize_for_spreadsheet(phone_out),
             sanitize_for_spreadsheet(email_out),
             sanitize_for_spreadsheet(address_out),
-            str(item.work_date),
+            item.work_date.strftime("%m/%d/%Y") if item.work_date else "",
             work_time_str,
             sanitize_for_spreadsheet(emp.email if emp else "Unknown"),
             item.call_direction,
@@ -144,8 +144,8 @@ def generate_interaction_history_excel(
             sanitize_for_spreadsheet(item.call_source or ""),
             item.call_outcome,
             sanitize_for_spreadsheet(item.notes),
-            str(item.follow_up_date) if item.follow_up_date else "",
-            str(item.appointment_date) if item.appointment_date else "",
+            item.follow_up_date.strftime("%m/%d/%Y") if item.follow_up_date else "",
+            item.appointment_date.strftime("%m/%d/%Y") if item.appointment_date else "",
             credit_str,
             sanitize_for_spreadsheet(item.credit_reason or ""),
         ]
@@ -187,7 +187,7 @@ def generate_daily_production_excel(
         account_out = format_export_account_number(patient, include_full=include_full_account)
 
         row = [
-            str(item.work_date),
+            item.work_date.strftime("%m/%d/%Y") if item.work_date else "",
             sanitize_for_spreadsheet(emp.email if emp else "Unknown"),
             sanitize_for_spreadsheet(patient.record_code if patient and patient.record_code else ""),
             sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),

@@ -1,11 +1,17 @@
 /**
  * Standardized date/time formatting helpers for consistent display across the app.
- * Uses ISO YYYY-MM-DD for dates and YYYY-MM-DD HH:mm for timestamps.
+ * Uses MM/DD/YYYY for dates and MM/DD/YYYY HH:mm for timestamps.
+ * API query parameters and HTML5 <input type="date"> values remain ISO YYYY-MM-DD.
  */
 
 function _parseDate(input: string | Date): Date {
   if (input instanceof Date) return input;
   const trimmed = input.trim();
+  // Parse YYYY-MM-DD as a calendar date without timezone shifting
+  const isoDateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (isoDateMatch) {
+    return new Date(Number(isoDateMatch[1]), Number(isoDateMatch[2]) - 1, Number(isoDateMatch[3]));
+  }
   // Treat timezone-naive ISO timestamps from the backend as UTC
   if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(trimmed)) {
     return new Date(`${trimmed.replace(" ", "T")}Z`);
@@ -23,13 +29,16 @@ export function formatDisplayDate(input?: string | Date | null): string {
   if (!input) return "—";
   if (typeof input === "string") {
     const trimmed = input.trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const isoDateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (isoDateMatch) {
+      return `${isoDateMatch[2]}/${isoDateMatch[3]}/${isoDateMatch[1]}`;
+    }
     const d = _parseDate(trimmed);
     if (Number.isNaN(d.getTime())) return trimmed;
-    return _toIsoDate(d);
+    return _toUsDate(d);
   }
   if (Number.isNaN(input.getTime())) return "—";
-  return _toIsoDate(input);
+  return _toUsDate(input);
 }
 
 export function formatDisplayDateTime(input?: string | Date | null): string {
@@ -38,12 +47,12 @@ export function formatDisplayDateTime(input?: string | Date | null): string {
   if (Number.isNaN(d.getTime())) return typeof input === "string" ? input : "—";
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${_toIsoDate(d)} ${hh}:${mm}`;
+  return `${_toUsDate(d)} ${hh}:${mm}`;
 }
 
-function _toIsoDate(d: Date): string {
+function _toUsDate(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return `${m}/${day}/${y}`;
 }

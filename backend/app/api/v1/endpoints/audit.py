@@ -171,7 +171,7 @@ async def export_audit_logs_csv(
     for log, user_full_name, _ in rows:
         changed_by = user_full_name or "System"
         writer.writerow([
-            log.created_at.isoformat() if log.created_at else "",
+            log.created_at.strftime("%m/%d/%Y %H:%M") if log.created_at else "",
             sanitize_for_spreadsheet(log.action),
             sanitize_for_spreadsheet(changed_by),
             sanitize_for_spreadsheet(log.entity_type),

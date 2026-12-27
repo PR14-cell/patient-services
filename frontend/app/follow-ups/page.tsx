@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
+import { formatDisplayDate } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useInteractionModal } from "@/components/interactions/InteractionModalContext";
@@ -296,7 +297,7 @@ function FollowUpsContent() {
                       {task.follow_up_type} ({task.priority})
                     </span>
                     <span className="text-xs text-slate-500 tabular-nums">
-                      Due: <span className="font-medium text-slate-800">{task.due_date}</span>
+                      Due: <span className="font-medium text-slate-800">{formatDisplayDate(task.due_date)}</span>
                       {task.due_time && ` at ${task.due_time}`}
                     </span>
                   </div>

@@ -1387,7 +1387,7 @@ export default function AdminPage() {
                         <td className="py-2.5 px-3 font-semibold text-slate-900">{tg.target_type}</td>
                         <td className="py-2.5 px-3 font-mono font-bold text-emerald-700 tabular-nums">{tg.target_value} credits</td>
                         <td className="py-2.5 px-3 text-slate-500">{tg.target_metric}</td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums">{tg.effective_from}</td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums">{formatDisplayDate(tg.effective_from)}</td>
                       </tr>
                     ))
                   )}
