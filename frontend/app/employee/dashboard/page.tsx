@@ -242,7 +242,16 @@ function EmployeeDashboardContent() {
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {/* Total Interactions */}
-            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOutcomeFilter({
+                  label: "Total Interactions",
+                  expectedCount: metrics?.total_interactions ?? 0,
+                })
+              }
+              className="text-left bg-white p-4 rounded-md border border-slate-200 shadow-xs hover:border-blue-300 hover:bg-blue-50/20 transition cursor-pointer"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">
                   Total Interactions
@@ -257,10 +266,20 @@ function EmployeeDashboardContent() {
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Calls logged in period
               </p>
-            </div>
+            </button>
 
             {/* Unique Patients Worked */}
-            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOutcomeFilter({
+                  label: "Unique Patients",
+                  uniquePatients: true,
+                  expectedCount: metrics?.unique_patients_worked ?? 0,
+                })
+              }
+              className="text-left bg-white p-4 rounded-md border border-slate-200 shadow-xs hover:border-blue-300 hover:bg-blue-50/20 transition cursor-pointer"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">
                   Unique Patients
@@ -275,10 +294,20 @@ function EmployeeDashboardContent() {
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Patients reached
               </p>
-            </div>
+            </button>
 
             {/* Total Production */}
-            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOutcomeFilter({
+                  label: "Total Production (Credited)",
+                  credited: true,
+                  expectedCount: metrics?.patient_level_production_credits ?? 0,
+                })
+              }
+              className="text-left bg-white p-4 rounded-md border border-slate-200 shadow-xs hover:border-blue-300 hover:bg-blue-50/20 transition cursor-pointer"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">
                   Total Production
@@ -293,10 +322,20 @@ function EmployeeDashboardContent() {
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Credited interactions
               </p>
-            </div>
+            </button>
 
             {/* Non-Creditable Additional Touches */}
-            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOutcomeFilter({
+                  label: "Additional Touches",
+                  credited: false,
+                  expectedCount: metrics?.non_creditable_additional_interactions ?? 0,
+                })
+              }
+              className="text-left bg-white p-4 rounded-md border border-slate-200 shadow-xs hover:border-blue-300 hover:bg-blue-50/20 transition cursor-pointer"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">
                   Additional Touches
@@ -311,7 +350,7 @@ function EmployeeDashboardContent() {
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Same-day repeat touches
               </p>
-            </div>
+            </button>
           </div>
 
           {/* TARGET ATTAINMENT BAR */}

@@ -22,6 +22,8 @@ export interface OutcomeFilterConfig {
   label: string;
   outcome?: string;
   callDirection?: "Incoming" | "Outgoing";
+  credited?: boolean;
+  uniquePatients?: boolean;
   expectedCount?: number;
 }
 
@@ -225,6 +227,8 @@ export function OutcomeDrilldownModal({
       const params = new URLSearchParams();
       if (filter.outcome) params.append("outcome", filter.outcome);
       if (filter.callDirection) params.append("call_direction", filter.callDirection);
+      if (filter.credited !== undefined) params.append("credited", String(filter.credited));
+      if (filter.uniquePatients) params.append("unique_patients", "true");
       if (startDate) params.append("start_date", startDate);
       if (endDate) params.append("end_date", endDate);
       if (practiceId) params.append("practice_id", practiceId);

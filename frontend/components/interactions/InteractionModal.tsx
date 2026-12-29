@@ -214,7 +214,8 @@ export function InteractionModal({
 
   // Interaction Form
   const [callDirection, setCallDirection] = useState<"Incoming" | "Outgoing">("Outgoing");
-  const [callSource, setCallSource] = useState("Phone");
+  const [callSource, setCallSource] = useState("");
+  const callSourceTouchedRef = useRef(false);
   const [callOutcome, setCallOutcome] = useState("Voicemail");
   const [notes, setNotes] = useState("");
   const [appointmentDate, setAppointmentDate] = useState("");
@@ -367,7 +368,8 @@ export function InteractionModal({
     if (!isOpen) return;
 
     setCallDirection("Outgoing");
-    setCallSource(defaultCallSource || "Phone");
+    callSourceTouchedRef.current = false;
+    setCallSource(defaultCallSource || "");
     setNotes("");
     setAppointmentDate("");
     setAppointmentTime("");
@@ -483,20 +485,40 @@ export function InteractionModal({
   // Load full previous interaction logs whenever an existing patient is selected
   useEffect(() => {
     if (!isOpen || !selectedPatient?.id || step !== "interaction") return;
+    let cancelled = false;
     setIsLoadingLogs(true);
     apiClient
       .get<InteractionLogItem[]>(`/interactions/patient/${selectedPatient.id}`)
       .then((logs) => {
-        setPatientLogs(logs || []);
+        if (cancelled) return;
+        const list = logs || [];
+        setPatientLogs(list);
+        if (!defaultCallSource && !callSourceTouchedRef.current) {
+          const firstWithSource = [...list]
+            .reverse()
+            .filter((l) => Boolean(l.call_source && l.call_source.trim()))
+            .sort(
+              (a, b) =>
+                new Date(a.interaction_timestamp).getTime() -
+                new Date(b.interaction_timestamp).getTime()
+            )[0];
+          setCallSource(firstWithSource?.call_source?.trim() || "");
+        }
       })
       .catch((err: any) => {
+        if (cancelled) return;
         setPatientLogs([]);
         showToast(err?.message || "Failed to load previous patient logs", "error");
       })
       .finally(() => {
-        setIsLoadingLogs(false);
+        if (!cancelled) {
+          setIsLoadingLogs(false);
+        }
       });
-  }, [isOpen, selectedPatient?.id, step]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedPatient?.id, step, defaultCallSource]);
 
   if (!isOpen) return null;
 
@@ -569,6 +591,9 @@ export function InteractionModal({
         window.dispatchEvent(new CustomEvent("patient_created", { detail: created }));
       }
 
+      callSourceTouchedRef.current = false;
+      setCallSource(defaultCallSource || "");
+      setPatientLogs([]);
       setStep("interaction");
     } catch (err: any) {
       setPatientCreateError(err?.message || "Failed to create patient record.");
@@ -598,7 +623,11 @@ export function InteractionModal({
       };
 
       if (callDirection === "Outgoing") {
-        payload.call_source = callSource.trim() || "Phone";
+        const trimmedSource = callSource.trim();
+        if (!trimmedSource) {
+          throw new Error("Call source is required for outgoing interactions.");
+        }
+        payload.call_source = trimmedSource;
       }
 
       if (callOutcome === "Appointment Booked" || callOutcome === "Rescheduled") {
@@ -836,6 +865,9 @@ export function InteractionModal({
 
                         <button
                           onClick={() => {
+                            callSourceTouchedRef.current = false;
+                            setCallSource(defaultCallSource || "");
+                            setPatientLogs([]);
                             setSelectedPatient(pat);
                             setStep("interaction");
                           }}
@@ -1247,7 +1279,10 @@ export function InteractionModal({
                   placeholder={callDirection === "Outgoing" ? "Select or type source" : "Optional for Incoming"}
                   value={callSource}
                   required={callDirection === "Outgoing"}
-                  onChange={(e) => setCallSource(e.target.value)}
+                  onChange={(e) => {
+                    callSourceTouchedRef.current = true;
+                    setCallSource(e.target.value);
+                  }}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 />
                 <datalist id="call-source-presets">

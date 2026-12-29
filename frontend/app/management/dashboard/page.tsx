@@ -275,9 +275,18 @@ function ManagementDashboardContent() {
             />
           </div>
 
-          {/* TEAM SUMMARY TILES */}
+          {/* TEAM SUMMARY TILES (CLICKABLE) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOutcomeFilter({
+                  label: "Total Interactions",
+                  expectedCount: summary?.total_interactions ?? 0,
+                })
+              }
+              className="text-left bg-white p-4 rounded-md border border-slate-200 shadow-xs hover:border-blue-300 hover:bg-blue-50/20 transition cursor-pointer"
+            >
               <span className="text-xs font-medium text-slate-600">
                 Total Interactions
               </span>
@@ -285,9 +294,19 @@ function ManagementDashboardContent() {
                 {summary?.total_interactions ?? 0}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">All calls logged</p>
-            </div>
+            </button>
 
-            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOutcomeFilter({
+                  label: "Unique Patients",
+                  uniquePatients: true,
+                  expectedCount: summary?.unique_patients_worked ?? 0,
+                })
+              }
+              className="text-left bg-white p-4 rounded-md border border-slate-200 shadow-xs hover:border-blue-300 hover:bg-blue-50/20 transition cursor-pointer"
+            >
               <span className="text-xs font-medium text-slate-600">
                 Unique Patients
               </span>
@@ -295,9 +314,19 @@ function ManagementDashboardContent() {
                 {summary?.unique_patients_worked ?? 0}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">Patients reached</p>
-            </div>
+            </button>
 
-            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOutcomeFilter({
+                  label: "Total Production (Credited)",
+                  credited: true,
+                  expectedCount: summary?.patient_level_production_credits ?? 0,
+                })
+              }
+              className="text-left bg-white p-4 rounded-md border border-slate-200 shadow-xs hover:border-blue-300 hover:bg-blue-50/20 transition cursor-pointer"
+            >
               <span className="text-xs font-medium text-slate-600">
                 Total Production
               </span>
@@ -305,9 +334,19 @@ function ManagementDashboardContent() {
                 {summary?.patient_level_production_credits ?? 0}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">Credited interactions</p>
-            </div>
+            </button>
 
-            <div className="bg-white p-4 rounded-md border border-slate-200 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOutcomeFilter({
+                  label: "Additional Touches",
+                  credited: false,
+                  expectedCount: summary?.non_creditable_additional_interactions ?? 0,
+                })
+              }
+              className="text-left bg-white p-4 rounded-md border border-slate-200 shadow-xs hover:border-blue-300 hover:bg-blue-50/20 transition cursor-pointer"
+            >
               <span className="text-xs font-medium text-slate-600">
                 Additional Touches
               </span>
@@ -315,7 +354,7 @@ function ManagementDashboardContent() {
                 {summary?.non_creditable_additional_interactions ?? 0}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">Same-day repeats (0.00 credit)</p>
-            </div>
+            </button>
           </div>
 
           {/* OUTCOME BREAKDOWN STRIP (CLICKABLE) */}

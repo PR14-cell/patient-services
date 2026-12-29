@@ -306,7 +306,6 @@ export function AppShell({ children }: AppShellProps) {
           onLogCall={(patientId) =>
             openInteractionModal({
               patientId,
-              defaultCallSource: "Phone",
             })
           }
           onOpenChart={(patientId) => setSpotlightChartPatientId(patientId)}

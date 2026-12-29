@@ -113,10 +113,12 @@ _OUTCOME_ALIASES = {
 }
 
 
-@router.get("/by-outcome", response_model=OutcomeDrilldownResponse, summary="List Interactions by Outcome or Direction")
+@router.get("/by-outcome", response_model=OutcomeDrilldownResponse, summary="List Interactions by Outcome, Direction, Credit, or Unique Patient")
 async def get_interactions_by_outcome(
     outcome: Optional[str] = Query(None, description="Outcome name or alias (e.g. Confirmed, Booked, Voicemail)"),
     call_direction: Optional[str] = Query(None, pattern="^(Incoming|Outgoing)$"),
+    credited: Optional[bool] = Query(None, description="Filter by production credit status"),
+    unique_patients: bool = Query(False, description="Return only the latest interaction per unique patient"),
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     practice_id: Optional[uuid.UUID] = Query(None),
@@ -153,6 +155,8 @@ async def get_interactions_by_outcome(
         filters.append(PatientInteraction.practice_id == practice_id)
     if call_direction:
         filters.append(PatientInteraction.call_direction == call_direction)
+    if credited is not None:
+        filters.append(PatientInteraction.is_production_credited.is_(credited))
     if outcome and outcome.strip():
         norm_outcome = _OUTCOME_ALIASES.get(outcome.strip().lower(), outcome.strip().lower())
         filters.append(func.lower(PatientInteraction.call_outcome) == norm_outcome)
@@ -182,18 +186,58 @@ async def get_interactions_by_outcome(
         data_stmt = data_stmt.join(Patient, PatientInteraction.patient_id == Patient.id)
         filters.append(pat_conds)
 
-    count_stmt = count_stmt.where(*filters)
-    total = int((await db.execute(count_stmt)).scalar() or 0)
-
     order_cols = (
         (PatientInteraction.work_date.asc(), PatientInteraction.interaction_timestamp.asc(), PatientInteraction.id.asc())
         if sort == "asc"
         else (PatientInteraction.work_date.desc(), PatientInteraction.interaction_timestamp.desc(), PatientInteraction.id.desc())
     )
     offset = (page - 1) * page_size
-    interactions = (
-        await db.execute(data_stmt.where(*filters).order_by(*order_cols).offset(offset).limit(page_size))
-    ).scalars().all()
+
+    if unique_patients:
+        rn_stmt = select(
+            PatientInteraction.id.label("int_id"),
+            func.row_number()
+            .over(
+                partition_by=PatientInteraction.patient_id,
+                order_by=(
+                    PatientInteraction.work_date.desc(),
+                    PatientInteraction.interaction_timestamp.desc(),
+                    PatientInteraction.id.desc(),
+                ),
+            )
+            .label("rn"),
+        ).select_from(PatientInteraction)
+        if join_user:
+            rn_stmt = rn_stmt.join(User, PatientInteraction.employee_id == User.id)
+        if join_patient:
+            rn_stmt = rn_stmt.join(Patient, PatientInteraction.patient_id == Patient.id)
+        rn_subq = rn_stmt.where(*filters).subquery()
+
+        total = int(
+            (await db.execute(select(func.count()).select_from(rn_subq).where(rn_subq.c.rn == 1))).scalar() or 0
+        )
+        interactions = (
+            await db.execute(
+                select(PatientInteraction)
+                .join(rn_subq, PatientInteraction.id == rn_subq.c.int_id)
+                .options(
+                    selectinload(PatientInteraction.patient),
+                    selectinload(PatientInteraction.practice),
+                    selectinload(PatientInteraction.employee),
+                    selectinload(PatientInteraction.appointment),
+                )
+                .where(rn_subq.c.rn == 1)
+                .order_by(*order_cols)
+                .offset(offset)
+                .limit(page_size)
+            )
+        ).scalars().all()
+    else:
+        count_stmt = count_stmt.where(*filters)
+        total = int((await db.execute(count_stmt)).scalar() or 0)
+        interactions = (
+            await db.execute(data_stmt.where(*filters).order_by(*order_cols).offset(offset).limit(page_size))
+        ).scalars().all()
 
     # Load latest linked FollowUpTask status for non-appointment interactions in one query
     follow_up_status_by_int: dict[uuid.UUID, str] = {}

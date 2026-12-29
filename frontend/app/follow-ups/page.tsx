@@ -602,7 +602,6 @@ function FollowUpsContent() {
     return {
       patientId: appt.patient_id,
       appointmentId: appt.id,
-      defaultCallSource: "Phone",
       contextBanner: bannerParts.join(" • "),
       onSuccess: loadQueues,
       hasNext: nextIdx < filteredAppointments.length,
@@ -623,7 +622,6 @@ function FollowUpsContent() {
     return {
       patientId: task.patient_id,
       followUpId: task.id,
-      defaultCallSource: "Phone",
       isCallback: true,
       contextBanner: bannerParts.join(" • "),
       onSuccess: loadQueues,

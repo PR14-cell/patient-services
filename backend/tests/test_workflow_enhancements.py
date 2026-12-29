@@ -828,5 +828,72 @@ async def test_saved_user_ui_preferences_per_login_and_rbac_clamp(
     assert emp_upd.json()["voicemail_followup_business_days"] == 4
 
 
+@pytest.mark.asyncio
+async def test_clickable_kpi_cards_drilldown_parity(
+    client: AsyncClient,
+    test_admin: User,
+    db_session: AsyncSession,
+):
+    practice = (await db_session.execute(select(Practice).limit(1))).scalar_one()
+    today = get_current_work_date()
+    headers = await _login_headers(client, "admin@test.example", "AdminPass123!")
+
+    p1 = (
+        await client.post(
+            "/api/v1/patients",
+            headers=headers,
+            json={"practice_id": str(practice.id), "full_name": "KPI One", "phone_number": "5556010001"},
+        )
+    ).json()
+    p2 = (
+        await client.post(
+            "/api/v1/patients",
+            headers=headers,
+            json={"practice_id": str(practice.id), "full_name": "KPI Two", "phone_number": "5556010002"},
+        )
+    ).json()
+
+    # 2 touches on p1 (1 credited + 1 additional) + 1 touch on p2 (1 credited) = 3 total, 2 unique, 2 credited, 1 additional
+    await client.post(
+        "/api/v1/interactions",
+        headers=headers,
+        json={"patient_id": p1["id"], "call_direction": "Outgoing", "call_source": "Phone", "call_outcome": "Voicemail", "notes": "KPI 1a"},
+    )
+    await client.post(
+        "/api/v1/interactions",
+        headers=headers,
+        json={"patient_id": p1["id"], "call_direction": "Outgoing", "call_source": "Phone", "call_outcome": "Confirmed", "notes": "KPI 1b"},
+    )
+    await client.post(
+        "/api/v1/interactions",
+        headers=headers,
+        json={"patient_id": p2["id"], "call_direction": "Incoming", "call_outcome": "Others", "notes": "KPI 2"},
+    )
+
+    summary = (
+        await client.get(f"/api/v1/production/management/metrics?start_date={today}&end_date={today}")
+    ).json()["summary"]
+
+    all_rows = (
+        await client.get(f"/api/v1/interactions/by-outcome?start_date={today}&end_date={today}")
+    ).json()
+    uniq_rows = (
+        await client.get(f"/api/v1/interactions/by-outcome?unique_patients=true&start_date={today}&end_date={today}")
+    ).json()
+    cred_rows = (
+        await client.get(f"/api/v1/interactions/by-outcome?credited=true&start_date={today}&end_date={today}")
+    ).json()
+    add_rows = (
+        await client.get(f"/api/v1/interactions/by-outcome?credited=false&start_date={today}&end_date={today}")
+    ).json()
+
+    assert all_rows["total"] == summary["total_interactions"] == 3
+    assert uniq_rows["total"] == summary["unique_patients_worked"] == 2
+    assert cred_rows["total"] == summary["patient_level_production_credits"] == 2
+    assert add_rows["total"] == summary["non_creditable_additional_interactions"] == 1
+    assert len({r["patient_id"] for r in uniq_rows["items"]}) == 2
+
+
+
 
 
