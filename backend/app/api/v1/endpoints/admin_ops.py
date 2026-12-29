@@ -55,6 +55,7 @@ BACKUP_TABLE_ORDER: List[str] = [
     "patient_interactions",
     "follow_up_tasks",
     "appointments",
+    "appointment_history",
     "production_ledger",
     "production_targets",
     "production_corrections",
@@ -66,8 +67,10 @@ ALLOWED_BACKUP_TABLES = set(BACKUP_TABLE_ORDER)
 # Nullable columns participating in circular FK cycles (inserted as NULL in pass 1, linked in pass 2)
 DEFERRED_FK_COLUMNS: Dict[str, Tuple[str, ...]] = {
     "teams": ("lead_user_id",),
-    "patient_interactions": ("credited_interaction_id", "originating_follow_up_id"),
+    "patient_interactions": ("credited_interaction_id", "originating_follow_up_id", "appointment_id"),
     "follow_up_tasks": ("resolution_interaction_id",),
+    "appointments": ("rescheduled_from_id",),
+    "appointment_history": ("new_appointment_id",),
 }
 
 # Association tables without a single `id` PK column

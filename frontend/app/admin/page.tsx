@@ -166,9 +166,50 @@ interface TargetItem {
   effective_from: string;
 }
 
+function formatAuditKey(key: string): string {
+  const labels: Record<string, string> = {
+    updated_fields: "Changed",
+    insurance_name: "Insurance",
+    practice_name: "Facility",
+    is_active: "Active",
+    has_account_number: "Has Account #",
+    has_logo: "Logo Set",
+    new_name: "Name",
+    inactivity_timeout_minutes: "Auto-Lock (min)",
+    created_count: "Created",
+    error_count: "Errors",
+    row_count: "Rows",
+    format: "Format",
+    target_type: "Target Type",
+    target_value: "Target",
+    effective_from: "Effective",
+    previous_status: "From",
+    new_status: "To",
+  };
+  return labels[key] || key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatAuditValue(key: string, val: unknown): string {
+  if (key === "updated_fields" && Array.isArray(val)) {
+    return val
+      .map((f) => String(f).replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()))
+      .join(", ");
+  }
+  if (Array.isArray(val)) {
+    return val.map((v) => String(v)).join(", ");
+  }
+  if (typeof val === "boolean") return val ? "Yes" : "No";
+  if (typeof val === "object" && val !== null) {
+    return Object.entries(val as Record<string, unknown>)
+      .map(([k, v]) => `${formatAuditKey(k)}: ${String(v)}`)
+      .join(" • ");
+  }
+  return String(val);
+}
+
 export default function AdminPage() {
   const { user: currentUser, hasPermission, hasRole } = useAuth();
-  const { organizationName, organizationSubtitle, logoUrl, currentWorkDate, updateOrganization } = useOrganization();
+  const { organizationName, organizationSubtitle, logoUrl, currentWorkDate, inactivityTimeoutMinutes, updateOrganization } = useOrganization();
 
   const isAdmin = hasRole("admin");
   const canManageBrandingAndUsers = hasPermission("users:manage");
@@ -197,6 +238,7 @@ export default function AdminPage() {
   const [orgFormName, setOrgFormName] = useState(organizationName || "");
   const [orgFormSubtitle, setOrgFormSubtitle] = useState(organizationSubtitle || "");
   const [orgFormLogo, setOrgFormLogo] = useState<string | null>(logoUrl || null);
+  const [orgFormTimeout, setOrgFormTimeout] = useState<number>(inactivityTimeoutMinutes || 15);
   const [isSavingOrg, setIsSavingOrg] = useState(false);
   const [orgSuccessMsg, setOrgSuccessMsg] = useState<string | null>(null);
   const [orgErrorMsg, setOrgErrorMsg] = useState<string | null>(null);
@@ -245,7 +287,8 @@ export default function AdminPage() {
     if (organizationName) setOrgFormName(organizationName);
     setOrgFormSubtitle(organizationSubtitle || "");
     setOrgFormLogo(logoUrl || null);
-  }, [organizationName, organizationSubtitle, logoUrl]);
+    setOrgFormTimeout(inactivityTimeoutMinutes || 15);
+  }, [organizationName, organizationSubtitle, logoUrl, inactivityTimeoutMinutes]);
 
   // Modals
   const [modalType, setModalType] = useState<"practice" | "team" | "user" | "target" | "template" | null>(null);
@@ -415,8 +458,9 @@ export default function AdminPage() {
         organization_name: orgFormName.trim(),
         organization_subtitle: orgFormSubtitle.trim(),
         logo_url: orgFormLogo || "",
+        inactivity_timeout_minutes: Math.min(120, Math.max(5, Number(orgFormTimeout) || 15)),
       });
-      setOrgSuccessMsg("Organization branding and logo updated successfully.");
+      setOrgSuccessMsg("Organization settings and branding updated successfully.");
       setTimeout(() => setOrgSuccessMsg(null), 4000);
     } catch (err: any) {
       setOrgErrorMsg(err?.message || "Failed to update organization branding.");
@@ -905,114 +949,143 @@ export default function AdminPage() {
             </div>
           </div>
 
-          {/* Navigation Tabs */}
-          <div className="flex items-center gap-0.5 border-b border-slate-200 text-xs overflow-x-auto">
-            <button
-              onClick={() => setActiveTab("organization")}
-              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                activeTab === "organization"
-                  ? "border-blue-600 text-blue-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-900"
-              }`}
+          {/* Admin Layout: Vertical Left Sub-Sidebar + Content */}
+          <div className="flex flex-col md:flex-row gap-4 items-start">
+            <nav
+              aria-label="Admin sections"
+              className="w-full md:w-52 shrink-0 bg-white rounded-md border border-slate-200 shadow-xs p-2 flex flex-row md:flex-col gap-0.5 overflow-x-auto md:overflow-visible text-xs"
             >
-              <Building2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Branding</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("practices")}
-              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                activeTab === "practices"
-                  ? "border-blue-600 text-blue-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-900"
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Practices ({practices.length})</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("teams")}
-              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                activeTab === "teams"
-                  ? "border-blue-600 text-blue-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-900"
-              }`}
-            >
-              <Users2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Teams ({teams.length})</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("users")}
-              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                activeTab === "users"
-                  ? "border-blue-600 text-blue-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-900"
-              }`}
-            >
-              <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Users ({users.length})</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("targets")}
-              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                activeTab === "targets"
-                  ? "border-blue-600 text-blue-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-900"
-              }`}
-            >
-              <Target className="w-3.5 h-3.5 shrink-0" />
-              <span>Targets ({targets.length})</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("templates")}
-              className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                activeTab === "templates"
-                  ? "border-blue-600 text-blue-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-900"
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5 shrink-0" />
-              <span>Note Templates</span>
-            </button>
-            {canReadAudit && (
               <button
-                onClick={() => setActiveTab("audit")}
-                className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                  activeTab === "audit"
-                    ? "border-blue-600 text-blue-600 font-semibold"
-                    : "border-transparent text-slate-500 hover:text-slate-900"
+                onClick={() => setActiveTab("organization")}
+                className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                  activeTab === "organization"
+                    ? "bg-blue-50 text-blue-700 font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                 }`}
               >
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                <span>Audit Logs</span>
+                <span className="flex items-center gap-2">
+                  <Building2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Branding & Security</span>
+                </span>
               </button>
-            )}
-            {isAdmin && (
               <button
-                onClick={() => setActiveTab("email")}
-                className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                  activeTab === "email"
-                    ? "border-blue-600 text-blue-600 font-semibold"
-                    : "border-transparent text-slate-500 hover:text-slate-900"
+                onClick={() => setActiveTab("practices")}
+                className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                  activeTab === "practices"
+                    ? "bg-blue-50 text-blue-700 font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                 }`}
               >
-                <Mail className="w-3.5 h-3.5 shrink-0" />
-                <span>Email</span>
+                <span className="flex items-center gap-2">
+                  <Building2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Practices</span>
+                </span>
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{practices.length}</span>
               </button>
-            )}
-            {isAdmin && (
               <button
-                onClick={() => setActiveTab("backup")}
-                className={`flex items-center gap-1.5 px-2.5 py-2 font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
-                  activeTab === "backup"
-                    ? "border-blue-600 text-blue-600 font-semibold"
-                    : "border-transparent text-slate-500 hover:text-slate-900"
+                onClick={() => setActiveTab("teams")}
+                className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                  activeTab === "teams"
+                    ? "bg-blue-50 text-blue-700 font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                 }`}
               >
-                <Database className="w-3.5 h-3.5 shrink-0" />
-                <span>Database Backup</span>
+                <span className="flex items-center gap-2">
+                  <Users2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Teams</span>
+                </span>
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{teams.length}</span>
               </button>
-            )}
-          </div>
+              <button
+                onClick={() => setActiveTab("users")}
+                className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                  activeTab === "users"
+                    ? "bg-blue-50 text-blue-700 font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Users</span>
+                </span>
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{users.length}</span>
+              </button>
+              <button
+                onClick={() => setActiveTab("targets")}
+                className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                  activeTab === "targets"
+                    ? "bg-blue-50 text-blue-700 font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Target className="w-3.5 h-3.5 shrink-0" />
+                  <span>Targets</span>
+                </span>
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{targets.length}</span>
+              </button>
+              <button
+                onClick={() => setActiveTab("templates")}
+                className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                  activeTab === "templates"
+                    ? "bg-blue-50 text-blue-700 font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span>Note Templates</span>
+                </span>
+              </button>
+              {canReadAudit && (
+                <button
+                  onClick={() => setActiveTab("audit")}
+                  className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                    activeTab === "audit"
+                      ? "bg-blue-50 text-blue-700 font-semibold"
+                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                    <span>Audit Logs</span>
+                  </span>
+                </button>
+              )}
+              {isAdmin && (
+                <>
+                  <div className="hidden md:block my-1.5 border-t border-slate-100" />
+                  <button
+                    onClick={() => setActiveTab("email")}
+                    className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                      activeTab === "email"
+                        ? "bg-blue-50 text-blue-700 font-semibold"
+                        : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Mail className="w-3.5 h-3.5 shrink-0" />
+                      <span>Email</span>
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("backup")}
+                    className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md font-medium transition whitespace-nowrap cursor-pointer ${
+                      activeTab === "backup"
+                        ? "bg-blue-50 text-blue-700 font-semibold"
+                        : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Database className="w-3.5 h-3.5 shrink-0" />
+                      <span>Database Backup</span>
+                    </span>
+                  </button>
+                </>
+              )}
+            </nav>
+
+            <div className="flex-1 min-w-0 w-full space-y-4">
 
           {/* TAB 0: ORGANIZATION & BRANDING */}
           {activeTab === "organization" && (
@@ -1064,6 +1137,23 @@ export default function AdminPage() {
                     placeholder="e.g. Patient Operations"
                     className="w-full px-3 py-2 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                   />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Inactivity Auto-Lock (minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={120}
+                    value={orgFormTimeout}
+                    onChange={(e) => setOrgFormTimeout(Number(e.target.value))}
+                    className="w-32 px-3 py-2 border border-slate-300 rounded-md text-xs text-slate-900 font-mono focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Shows a 60-second countdown warning before locking idle workstations (5–120 min, default 15).
+                  </p>
                 </div>
 
                 {/* Logo Uploader */}
@@ -1315,20 +1405,25 @@ export default function AdminPage() {
                             {isAdmin && (
                               <>
                                 <button
+                                  type="button"
+                                  disabled={u.id === currentUser?.id}
+                                  title={u.id === currentUser?.id ? "Cannot revoke your own active session" : "Revoke all active sessions"}
                                   onClick={() => handleRevokeSessions(u)}
-                                  className="inline-flex items-center gap-1 text-[11px] text-amber-700 hover:underline font-medium whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 text-[11px] text-amber-700 hover:underline font-medium whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:no-underline"
                                 >
                                   <LogOut className="w-3 h-3" /> Revoke
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={() => setResetTargetUser(u)}
-                                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium whitespace-nowrap cursor-pointer"
                                 >
                                   <KeyRound className="w-3 h-3" /> Reset PW
                                 </button>
                               </>
                             )}
                             <button
+                              type="button"
                               onClick={() => {
                                 setEditingId(u.id);
                                 setUserForm({
@@ -1342,13 +1437,16 @@ export default function AdminPage() {
                                 setError(null);
                                 setModalType("user");
                               }}
-                              className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900 whitespace-nowrap cursor-pointer"
                             >
                               <Pencil className="w-3 h-3" /> Edit
                             </button>
                             <button
+                              type="button"
+                              disabled={u.id === currentUser?.id}
+                              title={u.id === currentUser?.id ? "Cannot deactivate your own account" : undefined}
                               onClick={() => handleToggleUser(u)}
-                              className={`text-[11px] font-medium whitespace-nowrap ${u.is_active ? "text-red-600 hover:underline" : "text-emerald-700 hover:underline"}`}
+                              className={`text-[11px] font-medium whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:no-underline ${u.is_active ? "text-red-600 hover:underline" : "text-emerald-700 hover:underline"}`}
                             >
                               {u.is_active ? "Deactivate" : "Activate"}
                             </button>
@@ -1600,10 +1698,10 @@ export default function AdminPage() {
                                   {entries.map(([k, v]) => (
                                     <span
                                       key={k}
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-mono break-words max-w-[260px]"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] break-words max-w-[280px]"
                                     >
-                                      <span className="text-slate-500 shrink-0">{k}:</span>
-                                      <span className="break-words min-w-0">{typeof v === "object" ? JSON.stringify(v) : String(v)}</span>
+                                      <span className="text-slate-500 font-medium shrink-0">{formatAuditKey(k)}:</span>
+                                      <span className="font-medium break-words min-w-0">{formatAuditValue(k, v)}</span>
                                     </span>
                                   ))}
                                 </div>
@@ -2095,6 +2193,8 @@ export default function AdminPage() {
               </div>
             </div>
           )}
+            </div>
+          </div>
         </div>
 
         {/* MODAL: CONFIRM PASSWORD FOR RECOVERY .ENV */}

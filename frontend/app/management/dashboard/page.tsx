@@ -6,7 +6,9 @@ import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient } from "@/lib/api";
 import { useOrganization } from "@/features/organization/OrganizationContext";
 import { useInteractionModal } from "@/components/interactions/InteractionModalContext";
-import { DateRangePresets } from "@/components/ui/DateRangePresets";
+import { DateRangePresets, DatePresetKey } from "@/components/ui/DateRangePresets";
+import { OutcomeDrilldownModal, OutcomeFilterConfig } from "@/components/dashboard/OutcomeDrilldownModal";
+import { formatDisplayDate, formatDisplayTime, formatCreditReason } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import {
   Users,
@@ -69,6 +71,7 @@ interface InteractionDetail {
   work_date: string;
   interaction_timestamp: string;
   call_direction: string;
+  call_source?: string | null;
   attempt_number: number;
   call_outcome: string;
   notes: string;
@@ -84,13 +87,15 @@ function ManagementDashboardContent() {
   const [data, setData] = useState<ManagerData | null>(null);
   const [startDate, setStartDate] = useState<string>(currentWorkDate);
   const [endDate, setEndDate] = useState<string>(currentWorkDate);
+  const [activePreset, setActivePreset] = useState<DatePresetKey>("today");
   const [searchTerm, setSearchTerm] = useState("");
   const [isLoading, setIsLoading] = useState(true);
 
-  // Drilldown modal for employee activity
+  // Drilldown modal for employee activity & clickable outcome counters
   const [drilldownEmployee, setDrilldownEmployee] = useState<EmployeeItem | null>(null);
   const [drilldownInteractions, setDrilldownInteractions] = useState<InteractionDetail[]>([]);
   const [isDrilldownLoading, setIsDrilldownLoading] = useState(false);
+  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilterConfig | null>(null);
 
   // Inline production credit reassignment
   const [reassigningId, setReassigningId] = useState<string | null>(null);
@@ -227,7 +232,10 @@ function ManagementDashboardContent() {
                   <input
                     type="date"
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      setActivePreset("custom");
+                    }}
                     className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
                   />
                   <span className="text-slate-400">–</span>
@@ -235,7 +243,10 @@ function ManagementDashboardContent() {
                   <input
                     type="date"
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
+                    onChange={(e) => {
+                      setEndDate(e.target.value);
+                      setActivePreset("custom");
+                    }}
                     className="bg-transparent border-none text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer font-mono tabular-nums"
                   />
                 </div>
@@ -255,9 +266,11 @@ function ManagementDashboardContent() {
               baseDate={currentWorkDate}
               startDate={startDate}
               endDate={endDate}
-              onChange={(s, e) => {
+              activePreset={activePreset}
+              onChange={(s, e, key) => {
                 setStartDate(s);
                 setEndDate(e);
+                setActivePreset(key);
               }}
             />
           </div>
@@ -305,18 +318,73 @@ function ManagementDashboardContent() {
             </div>
           </div>
 
-          {/* OUTCOME BREAKDOWN STRIP */}
+          {/* OUTCOME BREAKDOWN STRIP (CLICKABLE) */}
           {summary && (
-            <div className="bg-white px-4 py-3 rounded-md border border-slate-200 shadow-xs flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-              <span className="font-semibold text-slate-700">Outcomes:</span>
-              <span className="text-slate-600">In <strong className="font-mono tabular-nums text-slate-900">{summary.incoming_calls ?? 0}</strong> / Out <strong className="font-mono tabular-nums text-slate-900">{summary.outgoing_calls ?? 0}</strong></span>
-              <span className="text-slate-600">Voicemail <strong className="font-mono tabular-nums text-slate-900">{summary.voicemails ?? 0}</strong></span>
-              <span className="text-slate-600">Confirmed <strong className="font-mono tabular-nums text-slate-900">{summary.appointments_confirmed ?? 0}</strong></span>
-              <span className="text-slate-600">Booked <strong className="font-mono tabular-nums text-emerald-700">{summary.appointments_booked ?? 0}</strong></span>
-              <span className="text-slate-600">Rescheduled <strong className="font-mono tabular-nums text-blue-700">{summary.rescheduled ?? 0}</strong></span>
-              <span className="text-slate-600">Cancelled <strong className="font-mono tabular-nums text-red-600">{summary.cancellations ?? 0}</strong></span>
-              <span className="text-slate-600">Callback <strong className="font-mono tabular-nums text-amber-700">{summary.callbacks_logged ?? 0}</strong></span>
-              <span className="text-slate-600">Others <strong className="font-mono tabular-nums text-slate-900">{summary.others ?? 0}</strong></span>
+            <div className="bg-white px-4 py-3 rounded-md border border-slate-200 shadow-xs flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-slate-700 mr-1">Outcomes:</span>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Incoming Calls", callDirection: "Incoming", expectedCount: summary.incoming_calls ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                In <strong className="font-mono tabular-nums text-slate-900">{summary.incoming_calls ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Outgoing Calls", callDirection: "Outgoing", expectedCount: summary.outgoing_calls ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Out <strong className="font-mono tabular-nums text-slate-900">{summary.outgoing_calls ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Voicemail", outcome: "Voicemail", expectedCount: summary.voicemails ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Voicemail <strong className="font-mono tabular-nums text-slate-900">{summary.voicemails ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Confirmed", outcome: "Confirmed", expectedCount: summary.appointments_confirmed ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Confirmed <strong className="font-mono tabular-nums text-slate-900">{summary.appointments_confirmed ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Booked", outcome: "Appointment Booked", expectedCount: summary.appointments_booked ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 transition cursor-pointer"
+              >
+                Booked <strong className="font-mono tabular-nums text-emerald-700">{summary.appointments_booked ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Rescheduled", outcome: "Rescheduled", expectedCount: summary.rescheduled ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Rescheduled <strong className="font-mono tabular-nums text-blue-700">{summary.rescheduled ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Cancelled", outcome: "Cancellation", expectedCount: summary.cancellations ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-red-50 hover:border-red-300 text-slate-700 transition cursor-pointer"
+              >
+                Cancelled <strong className="font-mono tabular-nums text-red-600">{summary.cancellations ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Callback", outcome: "Call Back", expectedCount: summary.callbacks_logged ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-amber-50 hover:border-amber-300 text-slate-700 transition cursor-pointer"
+              >
+                Callback <strong className="font-mono tabular-nums text-amber-700">{summary.callbacks_logged ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Others", outcome: "Others", expectedCount: summary.others ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Others <strong className="font-mono tabular-nums text-slate-900">{summary.others ?? 0}</strong>
+              </button>
             </div>
           )}
 
@@ -352,15 +420,14 @@ function ManagementDashboardContent() {
                     <th className="py-2.5 px-3 text-right">Interactions</th>
                     <th className="py-2.5 px-3 text-right">Unique Patients</th>
                     <th className="py-2.5 px-3 text-right font-semibold text-slate-900">Credits Earned</th>
-                    <th className="py-2.5 px-3 text-right">Target</th>
-                    <th className="py-2.5 px-3 text-right">Goal %</th>
+                    <th className="py-2.5 px-3 min-w-[160px]">Target Progress</th>
                     <th className="py-2.5 px-3 text-center">Activity</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
                   {filteredEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-10 text-center text-slate-400">
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
                         No employee production records found for this period.
                       </td>
                     </tr>
@@ -370,6 +437,19 @@ function ManagementDashboardContent() {
                       const hasTarget = rawTarget !== null && rawTarget > 0;
                       const credits = emp.production_credits ?? 0;
                       const attainment = hasTarget ? Math.round((credits / rawTarget) * 100) : null;
+                      const barWidth = attainment !== null ? Math.min(attainment, 100) : 0;
+                      const barColor =
+                        attainment !== null && attainment >= 100
+                          ? "bg-emerald-500"
+                          : attainment !== null && attainment >= 70
+                          ? "bg-blue-600"
+                          : "bg-amber-500";
+                      const badgeColor =
+                        attainment !== null && attainment >= 100
+                          ? "text-emerald-700"
+                          : attainment !== null && attainment >= 70
+                          ? "text-blue-700"
+                          : "text-amber-700";
 
                       return (
                         <tr key={emp.employee_id} className="hover:bg-slate-50 transition">
@@ -387,22 +467,24 @@ function ManagementDashboardContent() {
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-blue-600">
                             {credits}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-500">
-                            {hasTarget ? rawTarget : "—"}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                            {attainment !== null ? (
-                              <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium border ${
-                                attainment >= 100
-                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                  : attainment >= 70
-                                  ? "bg-blue-50 text-blue-700 border-blue-200"
-                                  : "bg-amber-50 text-amber-700 border-amber-200"
-                              }`}>
-                                {attainment}%
-                              </span>
+                          <td className="py-2.5 px-3">
+                            {hasTarget && attainment !== null ? (
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
+                                  <span className="text-slate-600">
+                                    {credits} / {rawTarget}
+                                  </span>
+                                  <span className={`font-semibold ${badgeColor}`}>{attainment}%</span>
+                                </div>
+                                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${barColor}`}
+                                    style={{ width: `${barWidth}%` }}
+                                  />
+                                </div>
+                              </div>
                             ) : (
-                              <span className="text-slate-400">—</span>
+                              <span className="text-[11px] text-slate-400">No target</span>
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-center">
@@ -434,7 +516,7 @@ function ManagementDashboardContent() {
                     Employee Activity: {drilldownEmployee.employee_name}
                   </h3>
                   <p className="text-[11px] text-slate-400 font-mono tabular-nums">
-                    {startDate}{endDate && endDate !== startDate ? ` – ${endDate}` : ""} • {drilldownInteractions.length} interactions
+                    {formatDisplayDate(startDate)}{endDate && endDate !== startDate ? ` – ${formatDisplayDate(endDate)}` : ""} • {drilldownInteractions.length} interactions
                   </p>
                 </div>
                 <button
@@ -483,11 +565,15 @@ function ManagementDashboardContent() {
                                 {item.patient_name}
                               </button>
                             ) : null}
-                            {item.patient_name ? " • " : ""}Attempt #{item.attempt_number} • {item.call_direction}
+                            {item.patient_name ? " • " : ""}
+                            {item.call_direction === "Outgoing"
+                              ? `Attempt #${item.attempt_number} • Outgoing`
+                              : "Incoming"}
+                            {item.call_source ? ` • ${item.call_source}` : ""}
                           </span>
                         </div>
                         <span className="text-[10px] font-mono text-slate-400 tabular-nums">
-                          {new Date(item.interaction_timestamp).toLocaleTimeString()}
+                          {formatDisplayDate(item.work_date)} {formatDisplayTime(item.interaction_timestamp)}
                         </span>
                       </div>
 
@@ -501,7 +587,7 @@ function ManagementDashboardContent() {
 
                       {!item.is_production_credited && item.credit_reason && (
                         <div className="text-[11px] text-amber-800 bg-amber-50 p-1.5 rounded border border-amber-200">
-                          Non-Credit Reason: {item.credit_reason}
+                          Non-Credit Reason: {formatCreditReason(item.credit_reason)}
                         </div>
                       )}
 
@@ -580,6 +666,13 @@ function ManagementDashboardContent() {
             </div>
           </div>
         )}
+        <OutcomeDrilldownModal
+          filter={outcomeFilter}
+          initialStartDate={startDate}
+          initialEndDate={endDate}
+          onClose={() => setOutcomeFilter(null)}
+          onUpdated={loadManagementData}
+        />
     </>
   );
 }

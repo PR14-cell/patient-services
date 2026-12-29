@@ -14,7 +14,8 @@ export function ShortcutsModal({ isOpen, onClose, isAdmin }: ShortcutsModalProps
 
   const rows = [
     { keys: ["L", "N"], desc: "Log Interaction" },
-    { keys: ["/"], desc: "Focus search input" },
+    { keys: ["/"], desc: "Quick-jump Patient Spotlight" },
+    { keys: ["Ctrl", "Enter"], desc: "Save Log Interaction form" },
     { keys: ["G", "D"], desc: "Go to Dashboard" },
     { keys: ["G", "F"], desc: "Go to Follow-ups" },
     { keys: ["G", "P"], desc: "Go to Patients" },

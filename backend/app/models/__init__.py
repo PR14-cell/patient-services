@@ -17,7 +17,7 @@ from app.models.otp import LoginOTPChallenge
 from app.models.patient import Patient
 from app.models.interaction import PatientInteraction
 from app.models.follow_up import FollowUpTask
-from app.models.appointment import Appointment
+from app.models.appointment import Appointment, AppointmentHistory
 from app.models.production import ProductionCorrectionLog, ProductionLedger, ProductionTarget
 from app.models.note_template import NoteTemplate
 from app.models.smtp_settings import EmailVerificationToken, SMTPSettings
@@ -44,6 +44,7 @@ __all__ = [
     "PatientInteraction",
     "FollowUpTask",
     "Appointment",
+    "AppointmentHistory",
     "ProductionCorrectionLog",
     "ProductionLedger",
     "ProductionTarget",

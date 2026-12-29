@@ -1,11 +1,18 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useContext } from "react";
 
 export interface OpenInteractionModalOptions {
   patientId?: string;
   followUpId?: string;
+  appointmentId?: string;
   initialStep?: "lookup" | "create_patient";
+  defaultCallSource?: string;
+  contextBanner?: string;
+  isCallback?: boolean;
+  showCancelInsteadOfBack?: boolean;
+  hasNext?: boolean;
+  onSaveAndNext?: () => OpenInteractionModalOptions | null;
   onSuccess?: () => void;
 }
 

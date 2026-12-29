@@ -13,7 +13,6 @@ from app.api.deps import get_client_ip, get_current_active_user
 from app.core.security import sanitize_for_spreadsheet
 from app.db.session import get_db
 from app.models.interaction import PatientInteraction
-from app.models.patient import Patient
 from app.models.production import ProductionLedger
 from app.models.user import User
 from app.permissions.rbac import get_user_permissions
@@ -29,6 +28,151 @@ from app.services.interaction_service import get_current_work_date
 router = APIRouter(prefix="/reports", tags=["Reports & Excel Exports"])
 
 MAX_EXPORT_ROWS = 10000
+
+
+@router.get("/preview", summary="Preview Filtered Report Match Summary and First 10 Rows")
+async def preview_report(
+    report_type: str = Query("interactions", pattern="^(interactions|production)$"),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    employee_id: Optional[uuid.UUID] = Query(None),
+    practice_id: Optional[uuid.UUID] = Query(None),
+    team_id: Optional[uuid.UUID] = Query(None),
+    attempt_number: Optional[int] = Query(None, ge=1),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    from sqlalchemy import distinct, func
+
+    user_perms = get_user_permissions(current_user)
+    can_export_all = "reports:export" in user_perms or any(r.name.lower() == "admin" for r in current_user.roles)
+
+    if start_date and end_date and start_date > end_date:
+        start_date, end_date = end_date, start_date
+
+    if report_type == "production":
+        base_filters = []
+        if not can_export_all:
+            base_filters.append(ProductionLedger.credited_employee_id == current_user.id)
+        elif employee_id:
+            base_filters.append(ProductionLedger.credited_employee_id == employee_id)
+        if start_date:
+            base_filters.append(ProductionLedger.work_date >= start_date)
+        if end_date:
+            base_filters.append(ProductionLedger.work_date <= end_date)
+        if practice_id:
+            base_filters.append(ProductionLedger.practice_id == practice_id)
+
+        count_stmt = select(
+            func.count(ProductionLedger.id).label("total"),
+            func.count(distinct(ProductionLedger.patient_id)).label("unique_patients"),
+        ).select_from(ProductionLedger)
+        rows_stmt = (
+            select(ProductionLedger)
+            .options(
+                selectinload(ProductionLedger.patient),
+                selectinload(ProductionLedger.credited_employee),
+                selectinload(ProductionLedger.interaction),
+            )
+            .order_by(ProductionLedger.work_date.desc(), ProductionLedger.created_at.desc())
+        )
+        if team_id and can_export_all:
+            count_stmt = count_stmt.join(User, ProductionLedger.credited_employee_id == User.id)
+            rows_stmt = rows_stmt.join(User, ProductionLedger.credited_employee_id == User.id)
+            base_filters.append(User.team_id == team_id)
+        if attempt_number is not None:
+            count_stmt = count_stmt.join(PatientInteraction, ProductionLedger.interaction_id == PatientInteraction.id)
+            rows_stmt = rows_stmt.join(PatientInteraction, ProductionLedger.interaction_id == PatientInteraction.id)
+            base_filters.append(PatientInteraction.attempt_number == attempt_number)
+
+        agg = (await db.execute(count_stmt.where(*base_filters))).one()
+        total_rows = int(agg.total or 0)
+        unique_patients = int(agg.unique_patients or 0)
+        credited_rows = total_rows
+        sample = (await db.execute(rows_stmt.where(*base_filters).limit(10))).scalars().all()
+        preview_rows = [
+            {
+                "work_date": str(item.work_date),
+                "time": _format_local_time(item.interaction.interaction_timestamp if item.interaction else item.created_at),
+                "record_code": item.patient.record_code if item.patient else None,
+                "patient_name": item.patient.full_name if item.patient else "Unknown",
+                "account_number": format_export_account_number(item.patient, include_full=can_export_all),
+                "insurance_name": item.patient.insurance_name if item.patient else None,
+                "employee_name": item.credited_employee.full_name if item.credited_employee else "Unknown",
+                "direction": item.interaction.call_direction if item.interaction else "",
+                "attempt_number": item.interaction.attempt_number if item.interaction else None,
+                "outcome": item.interaction.call_outcome if item.interaction else "",
+                "credit": "1.00",
+            }
+            for item in sample
+        ]
+        return {
+            "report_type": report_type,
+            "total_rows": total_rows,
+            "unique_patients": unique_patients,
+            "credited_rows": credited_rows,
+            "preview_rows": preview_rows,
+        }
+
+    # Default: interactions
+    base_filters = []
+    if not can_export_all:
+        base_filters.append(PatientInteraction.employee_id == current_user.id)
+    elif employee_id:
+        base_filters.append(PatientInteraction.employee_id == employee_id)
+    if start_date:
+        base_filters.append(PatientInteraction.work_date >= start_date)
+    if end_date:
+        base_filters.append(PatientInteraction.work_date <= end_date)
+    if practice_id:
+        base_filters.append(PatientInteraction.practice_id == practice_id)
+    if attempt_number is not None:
+        base_filters.append(PatientInteraction.attempt_number == attempt_number)
+
+    from sqlalchemy import case
+    count_stmt = select(
+        func.count(PatientInteraction.id).label("total"),
+        func.count(distinct(PatientInteraction.patient_id)).label("unique_patients"),
+        func.coalesce(func.sum(case((PatientInteraction.is_production_credited.is_(True), 1), else_=0)), 0).label("credited"),
+    ).select_from(PatientInteraction)
+    rows_stmt = (
+        select(PatientInteraction)
+        .options(
+            selectinload(PatientInteraction.patient),
+            selectinload(PatientInteraction.employee),
+        )
+        .order_by(PatientInteraction.work_date.desc(), PatientInteraction.interaction_timestamp.desc())
+    )
+    if team_id and can_export_all:
+        count_stmt = count_stmt.join(User, PatientInteraction.employee_id == User.id)
+        rows_stmt = rows_stmt.join(User, PatientInteraction.employee_id == User.id)
+        base_filters.append(User.team_id == team_id)
+
+    agg = (await db.execute(count_stmt.where(*base_filters))).one()
+    sample = (await db.execute(rows_stmt.where(*base_filters).limit(10))).scalars().all()
+    preview_rows = [
+        {
+            "work_date": str(item.work_date),
+            "time": _format_local_time(item.interaction_timestamp),
+            "record_code": item.patient.record_code if item.patient else None,
+            "patient_name": item.patient.full_name if item.patient else "Unknown",
+            "account_number": format_export_account_number(item.patient, include_full=can_export_all),
+            "insurance_name": item.patient.insurance_name if item.patient else None,
+            "employee_name": item.employee.full_name if item.employee else "Unknown",
+            "direction": item.call_direction,
+            "attempt_number": item.attempt_number,
+            "outcome": item.call_outcome,
+            "credit": f"{float(item.credit_value):.2f}",
+        }
+        for item in sample
+    ]
+    return {
+        "report_type": report_type,
+        "total_rows": int(agg.total or 0),
+        "unique_patients": int(agg.unique_patients or 0),
+        "credited_rows": int(agg.credited or 0),
+        "preview_rows": preview_rows,
+    }
 
 
 @router.get("/export/interactions", summary="Export Full Interaction History (.xlsx)")
@@ -229,7 +373,7 @@ async def export_interaction_history_csv(
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow([
-        "Work Date", "Time", "Record ID", "Patient Name", "Account Number", "Phone", "Employee",
+        "Work Date", "Time", "Record ID", "Patient Name", "Account Number", "Phone", "Insurance Name", "Employee",
         "Direction", "Attempt", "Source", "Outcome", "Notes", "Production Credit",
     ])
     for item in interactions:
@@ -245,6 +389,7 @@ async def export_interaction_history_csv(
             sanitize_for_spreadsheet(p.full_name if p else "Unknown"),
             sanitize_for_spreadsheet(acc),
             sanitize_for_spreadsheet(phone_out),
+            sanitize_for_spreadsheet(p.insurance_name or "" if p else ""),
             sanitize_for_spreadsheet(e.email if e else "Unknown"),
             item.call_direction,
             item.attempt_number,
@@ -322,7 +467,7 @@ async def export_daily_production_csv(
         )
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["Work Date", "Employee", "Record ID", "Patient Name", "Account Number", "Outcome", "Attempt", "Credit", "Notes"])
+    writer.writerow(["Work Date", "Employee", "Record ID", "Patient Name", "Account Number", "Insurance Name", "Outcome", "Attempt", "Credit", "Notes"])
     for item in ledgers:
         p = item.patient
         e = item.credited_employee
@@ -334,6 +479,7 @@ async def export_daily_production_csv(
             sanitize_for_spreadsheet(p.record_code if p and p.record_code else ""),
             sanitize_for_spreadsheet(p.full_name if p else "Unknown"),
             sanitize_for_spreadsheet(acc),
+            sanitize_for_spreadsheet(p.insurance_name or "" if p else ""),
             inter.call_outcome if inter else "",
             inter.attempt_number if inter else "",
             float(item.credit_value),

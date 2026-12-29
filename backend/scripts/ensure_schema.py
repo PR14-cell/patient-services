@@ -45,10 +45,19 @@ def _ensure_missing_columns(sync_conn) -> None:
     migrations: list[tuple[str, str, str]] = [
         ("users", "custom_call_sources", f"ALTER TABLE users ADD COLUMN custom_call_sources {json_type}"),
         ("users", "hidden_note_template_ids", f"ALTER TABLE users ADD COLUMN hidden_note_template_ids {json_type}"),
+        ("users", "ui_preferences", f"ALTER TABLE users ADD COLUMN ui_preferences {json_type}"),
         ("note_templates", "user_id", f"ALTER TABLE note_templates ADD COLUMN user_id {uuid_type}"),
         ("patients", "record_code", "ALTER TABLE patients ADD COLUMN record_code VARCHAR(20)"),
+        ("patients", "insurance_name", "ALTER TABLE patients ADD COLUMN insurance_name VARCHAR(150)"),
         ("patients", "phone_number_bindex", "ALTER TABLE patients ADD COLUMN phone_number_bindex VARCHAR(64)"),
         ("patients", "phone_number_last4", "ALTER TABLE patients ADD COLUMN phone_number_last4 VARCHAR(4)"),
+        ("appointments", "assigned_user_id", f"ALTER TABLE appointments ADD COLUMN assigned_user_id {uuid_type}"),
+        ("appointments", "booking_date", "ALTER TABLE appointments ADD COLUMN booking_date DATE"),
+        ("appointments", "next_follow_up_date", "ALTER TABLE appointments ADD COLUMN next_follow_up_date DATE"),
+        ("appointments", "outcome_recorded_at", f"ALTER TABLE appointments ADD COLUMN outcome_recorded_at {'TIMESTAMPTZ' if dialect == 'postgresql' else 'DATETIME'}"),
+        ("appointments", "outcome_recorded_by_id", f"ALTER TABLE appointments ADD COLUMN outcome_recorded_by_id {uuid_type}"),
+        ("patient_interactions", "appointment_id", f"ALTER TABLE patient_interactions ADD COLUMN appointment_id {uuid_type}"),
+        ("organization_settings", "inactivity_timeout_minutes", "ALTER TABLE organization_settings ADD COLUMN inactivity_timeout_minutes INTEGER NOT NULL DEFAULT 15"),
     ]
 
     for table, col, ddl in migrations:
@@ -78,6 +87,24 @@ def _ensure_missing_columns(sync_conn) -> None:
                     {"code": f"PT-{idx}", "id": row[0]},
                 )
 
+    # Backfill legacy appointment lifecycle defaults safely (never auto-mark Attended or No-Show)
+    appt_cols = _column_names(sync_conn, "appointments")
+    if appt_cols and {"assigned_user_id", "booking_date", "next_follow_up_date"}.issubset(appt_cols):
+        sync_conn.execute(text("UPDATE appointments SET assigned_user_id = created_by_id WHERE assigned_user_id IS NULL"))
+        sync_conn.execute(
+            text("UPDATE appointments SET appointment_status = 'Pending Confirmation' WHERE appointment_status = 'Booked'")
+        )
+        sync_conn.execute(
+            text(
+                "UPDATE appointments SET next_follow_up_date = appointment_date "
+                "WHERE next_follow_up_date IS NULL AND appointment_status IN ('Pending Confirmation', 'Confirmed')"
+            )
+        )
+        booking_date_expr = "CAST(created_at AS DATE)" if dialect == "postgresql" else "SUBSTR(created_at, 1, 10)"
+        sync_conn.execute(
+            text(f"UPDATE appointments SET booking_date = {booking_date_expr} WHERE booking_date IS NULL")
+        )
+
     # Widen patients.phone_number to VARCHAR(512) on PostgreSQL for AES-256-GCM ciphertext
     if dialect == "postgresql":
         insp = inspect(sync_conn)
@@ -95,7 +122,29 @@ def _ensure_missing_columns(sync_conn) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_patients_record_code ON patients (record_code)",
             "CREATE INDEX IF NOT EXISTS ix_patients_phone_number_bindex ON patients (phone_number_bindex)",
             "CREATE INDEX IF NOT EXISTS ix_patients_phone_number_last4 ON patients (phone_number_last4)",
+            "CREATE INDEX IF NOT EXISTS ix_patients_insurance_name ON patients (insurance_name)",
+            "CREATE INDEX IF NOT EXISTS ix_appointments_assigned_user_id ON appointments (assigned_user_id)",
+            "CREATE INDEX IF NOT EXISTS ix_appointments_booking_date ON appointments (booking_date)",
+            "CREATE INDEX IF NOT EXISTS ix_appointments_next_follow_up_date ON appointments (next_follow_up_date)",
+            "CREATE INDEX IF NOT EXISTS ix_patient_interactions_appointment_id ON patient_interactions (appointment_id)",
+            "CREATE INDEX IF NOT EXISTS ix_appointments_rescheduled_from_id ON appointments (rescheduled_from_id)",
+            "CREATE INDEX IF NOT EXISTS ix_appointments_booked_by_interaction_id ON appointments (booked_by_interaction_id)",
         ):
+            sync_conn.execute(text(idx_ddl))
+
+    # Composite performance indexes (PostgreSQL & SQLite)
+    for idx_ddl in (
+        "CREATE INDEX IF NOT EXISTS ix_interactions_patient_ts_id ON patient_interactions (patient_id, interaction_timestamp, id)",
+        "CREATE INDEX IF NOT EXISTS ix_interactions_work_date_emp ON patient_interactions (work_date, employee_id)",
+        "CREATE INDEX IF NOT EXISTS ix_interactions_work_date_outcome ON patient_interactions (work_date, call_outcome)",
+        "CREATE INDEX IF NOT EXISTS ix_appointments_status_date ON appointments (appointment_status, appointment_date)",
+        "CREATE INDEX IF NOT EXISTS ix_appointments_assigned_status_date ON appointments (assigned_user_id, appointment_status, appointment_date)",
+        "CREATE INDEX IF NOT EXISTS ix_followups_status_due ON follow_up_tasks (status, due_date)",
+        "CREATE INDEX IF NOT EXISTS ix_followups_assigned_status_due ON follow_up_tasks (assigned_user_id, status, due_date)",
+        "CREATE INDEX IF NOT EXISTS ix_audit_entity_action_created ON audit_logs (entity_type, entity_id, action, created_at)",
+    ):
+        table_token = idx_ddl.split(" ON ", 1)[1].split(" ", 1)[0]
+        if _column_names(sync_conn, table_token):
             sync_conn.execute(text(idx_ddl))
 
 

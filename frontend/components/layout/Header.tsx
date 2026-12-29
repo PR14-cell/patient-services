@@ -6,11 +6,7 @@ import { useOrganization } from "@/features/organization/OrganizationContext";
 import { formatDisplayDate } from "@/lib/date";
 import { Lock, LogOut, Calendar } from "lucide-react";
 
-interface HeaderProps {
-  onOpenInteractionModal: () => void;
-}
-
-export function Header({ onOpenInteractionModal: _onOpenInteractionModal }: HeaderProps) {
+export function Header() {
   const { lockWorkstation, logout } = useAuth();
   const { currentWorkDate, reportingTimezone } = useOrganization();
 

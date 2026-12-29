@@ -75,7 +75,7 @@ async def test_full_uat_workflow_suite(client: AsyncClient, db_session: AsyncSes
             "phone_number": "555-777-1234",
             "account_number": "ACC-ER-9900",
             "email": "eleanor@example.com",
-            "address": "456 Church St",
+            "insurance_name": "UnitedHealthcare",
         },
     )
     assert p1_res.status_code == 201

@@ -1,14 +1,12 @@
 from datetime import date, datetime, time, timezone
-from decimal import Decimal
 from typing import List, Optional
 import uuid
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_client_ip, get_current_active_user
+from app.api.deps import get_client_ip
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.follow_up import FollowUpTask
@@ -41,6 +39,8 @@ async def _calculate_metrics_for_scope(
     """Calculates server-aggregated metrics: total interactions, unique patients, and production credits."""
     range_start = target_date
     range_end = end_date or target_date
+    if range_start > range_end:
+        range_start, range_end = range_end, range_start
     period_days = max((range_end - range_start).days + 1, 1)
 
     # 1. Server-side single aggregation query for interactions and outcomes
@@ -213,6 +213,8 @@ async def get_manager_metrics(
     """
     range_start = start_date or work_date or get_current_work_date()
     range_end = end_date or work_date or range_start
+    if range_start > range_end:
+        range_start, range_end = range_end, range_start
     target_date = range_end
     summary = await _calculate_metrics_for_scope(
         db, target_date=range_start, team_id=team_id, end_date=range_end

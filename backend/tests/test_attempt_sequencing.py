@@ -122,4 +122,4 @@ async def test_attempt_sequencing_and_conditional_outcomes(client: AsyncClient, 
     appts = (await client.get(f"/api/v1/appointments/patient/{patient_id}")).json()
     assert len(appts) >= 1
     assert appts[0]["appointment_date"] == appt_date
-    assert appts[0]["appointment_status"] == "Booked"
+    assert appts[0]["appointment_status"] == "Pending Confirmation"

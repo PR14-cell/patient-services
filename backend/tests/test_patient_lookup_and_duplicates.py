@@ -24,9 +24,7 @@ async def test_create_patient_with_account_number(client: AsyncClient, test_empl
             "phone_number": "555-234-5678",
             "email": "alice@example.com",
             "account_number": "ACC-998811",
-            "address": "123 Maple St",
-            "city": "Phoenix",
-            "state": "AZ",
+            "insurance_name": "Aetna",
         },
     )
     assert res.status_code == 201

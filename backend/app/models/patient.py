@@ -25,6 +25,8 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     phone_number_bindex: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     phone_number_last4: Mapped[Optional[str]] = mapped_column(String(4), nullable=True, index=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    insurance_name: Mapped[Optional[str]] = mapped_column(String(150), nullable=True, index=True)
+    # Legacy address columns preserved for historical data integrity; no longer exposed in UI/exports
     address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     state: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)

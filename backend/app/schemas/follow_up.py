@@ -26,6 +26,8 @@ class FollowUpTaskRead(BaseModel):
     patient_account_number: Optional[str] = None
     patient_account_masked: Optional[str] = None
     practice_id: uuid.UUID
+    practice_name: Optional[str] = None
+    insurance_name: Optional[str] = None
     assigned_user_id: uuid.UUID
     assigned_user_name: Optional[str] = None
     source_interaction_id: uuid.UUID
@@ -55,4 +57,7 @@ class FollowUpCountsResponse(BaseModel):
     overdue_count: int = 0
     due_today_count: int = 0
     upcoming_count: int = 0
+    awaiting_outcome_count: int = 0
+    pending_confirmation_count: int = 0
+    confirmed_count: int = 0
     total_count: int = 0

@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react";
 
 export default function DashboardRouterPage() {
   const router = useRouter();
-  const { user, isLoading, isAuthenticated, hasRole } = useAuth();
+  const { isLoading, isAuthenticated, hasRole } = useAuth();
 
   useEffect(() => {
     if (isLoading) return;

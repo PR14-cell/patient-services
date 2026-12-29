@@ -9,17 +9,14 @@ class PatientBase(BaseModel):
     full_name: str
     phone_number: str
     email: Optional[EmailStr] = None
-    address: Optional[str] = None
-    city: Optional[str] = None
-    state: Optional[str] = None
-    zip_code: Optional[str] = None
+    insurance_name: Optional[str] = None
     account_number: Optional[str] = None
 
     @model_validator(mode="before")
     @classmethod
     def clean_empty_strings(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            for k in ["email", "address", "city", "state", "zip_code", "account_number", "practice_id"]:
+            for k in ["email", "insurance_name", "account_number", "practice_id"]:
                 if k in data and isinstance(data[k], str) and not data[k].strip():
                     data[k] = None
         return data
@@ -50,10 +47,7 @@ class PatientUpdate(BaseModel):
     full_name: Optional[str] = None
     phone_number: Optional[str] = None
     email: Optional[EmailStr] = None
-    address: Optional[str] = None
-    city: Optional[str] = None
-    state: Optional[str] = None
-    zip_code: Optional[str] = None
+    insurance_name: Optional[str] = None
     account_number: Optional[str] = None
     is_active: Optional[bool] = None
 
@@ -71,7 +65,7 @@ class PatientUpdate(BaseModel):
     @classmethod
     def clean_empty_update_strings(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            for k in ["email", "address", "city", "state", "zip_code", "practice_id"]:
+            for k in ["email", "insurance_name", "practice_id"]:
                 if k in data and isinstance(data[k], str) and not data[k].strip():
                     data[k] = None
         return data
@@ -87,15 +81,15 @@ class PatientRead(BaseModel):
     full_name: str
     phone_number: str
     email: Optional[str] = None
-    address: Optional[str] = None
-    city: Optional[str] = None
-    state: Optional[str] = None
-    zip_code: Optional[str] = None
+    insurance_name: Optional[str] = None
     account_number: Optional[str] = None
     account_number_masked: Optional[str] = None
     is_active: bool
     created_at: datetime
     updated_at: datetime
+    last_interaction_date: Optional[date] = None
+    last_interaction_outcome: Optional[str] = None
+    last_interaction_timestamp: Optional[datetime] = None
 
 
 class OpenFollowUpSummary(BaseModel):
@@ -126,8 +120,20 @@ class PatientLookupResult(BaseModel):
     full_name: str
     phone_number: str
     email: Optional[str] = None
-    address: Optional[str] = None
+    insurance_name: Optional[str] = None
     account_number: Optional[str] = None
     account_number_masked: Optional[str] = None
     open_follow_ups: List[OpenFollowUpSummary] = []
     last_interaction: Optional[LastInteractionSummary] = None
+
+
+class PatientChartHistoryItem(BaseModel):
+    id: str
+    category: str  # "chart" | "appointment"
+    event_type: str
+    summary: str
+    details: Optional[str] = None
+    changed_by_name: Optional[str] = None
+    timestamp: datetime
+    appointment_id: Optional[uuid.UUID] = None
+

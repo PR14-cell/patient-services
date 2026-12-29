@@ -1,17 +1,19 @@
 from datetime import datetime, timedelta, timezone
 import logging
 import secrets
-from typing import List
+from typing import List, Optional
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import ensure_utc, get_client_ip
+from app.api.deps import ensure_utc, get_client_ip, get_current_active_user
 from app.api.v1.endpoints.auth import _resolve_base_url
 from app.core.security import hash_password, hash_session_token, validate_password_strength
 from app.db.session import get_db
+from app.models.practice import Practice
 from app.models.rbac import Role
 from app.models.smtp_settings import EmailVerificationToken
 from app.models.user import BackupCode, PasswordResetToken, User, UserSession
@@ -29,6 +31,135 @@ from app.services.email_service import (
 
 router = APIRouter(prefix="/users", tags=["User Management"])
 logger = logging.getLogger(__name__)
+
+ALLOWED_CALL_OUTCOMES = {
+    "Voicemail",
+    "Confirmed",
+    "Cancellation",
+    "Rescheduled",
+    "Appointment Booked",
+    "Call Back",
+    "Others",
+}
+
+DEFAULT_UI_PREFERENCES = {
+    "default_queue_scope": "mine",
+    "default_practice_id": None,
+    "default_call_outcome": "Voicemail",
+    "voicemail_followup_business_days": 1,
+    "callback_default_business_days": 1,
+}
+
+
+class UserPreferencesUpdate(BaseModel):
+    default_queue_scope: Optional[str] = Field(None, pattern="^(mine|team)$")
+    default_practice_id: Optional[str] = Field(None, max_length=64)
+    default_call_outcome: Optional[str] = Field(None, max_length=50)
+    voicemail_followup_business_days: Optional[int] = Field(None, ge=0, le=30)
+    callback_default_business_days: Optional[int] = Field(None, ge=0, le=30)
+
+
+def _can_use_team_queue(user: User) -> bool:
+    role_names = {r.name.lower() for r in user.roles}
+    if role_names & {"admin", "management", "manager", "supervisor"}:
+        return True
+    perms = get_user_permissions(user)
+    return bool(perms & {"followups:manage", "production:read:team", "production:read:all"})
+
+
+def _normalize_preferences(user: User) -> dict:
+    raw = user.ui_preferences if isinstance(user.ui_preferences, dict) else {}
+    scope = raw.get("default_queue_scope", "mine")
+    if scope != "team" or not _can_use_team_queue(user):
+        scope = "mine"
+    outcome = raw.get("default_call_outcome", "Voicemail")
+    if outcome not in ALLOWED_CALL_OUTCOMES:
+        outcome = "Voicemail"
+    vm_days = raw.get("voicemail_followup_business_days", 1)
+    cb_days = raw.get("callback_default_business_days", 1)
+    return {
+        "default_queue_scope": scope,
+        "default_practice_id": raw.get("default_practice_id") or None,
+        "default_call_outcome": outcome,
+        "voicemail_followup_business_days": int(vm_days) if isinstance(vm_days, int) and 0 <= vm_days <= 30 else 1,
+        "callback_default_business_days": int(cb_days) if isinstance(cb_days, int) and 0 <= cb_days <= 30 else 1,
+    }
+
+
+@router.get("/me/preferences", summary="Get Current User's Saved Workflow Defaults")
+async def get_my_preferences(
+    current_user: User = Depends(get_current_active_user),
+):
+    return _normalize_preferences(current_user)
+
+
+@router.patch("/me/preferences", summary="Update Current User's Saved Workflow Defaults")
+async def update_my_preferences(
+    prefs_in: UserPreferencesUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    merged = _normalize_preferences(current_user)
+    fields_set = prefs_in.model_fields_set
+
+    if "default_queue_scope" in fields_set and prefs_in.default_queue_scope is not None:
+        if prefs_in.default_queue_scope == "team" and not _can_use_team_queue(current_user):
+            merged["default_queue_scope"] = "mine"
+        else:
+            merged["default_queue_scope"] = prefs_in.default_queue_scope
+
+    if "default_practice_id" in fields_set:
+        raw_pid = (prefs_in.default_practice_id or "").strip()
+        if not raw_pid:
+            merged["default_practice_id"] = None
+        else:
+            try:
+                pid = uuid.UUID(raw_pid)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Invalid practice ID.",
+                )
+            prac_exists = (
+                await db.execute(select(Practice.id).where(Practice.id == pid))
+            ).scalar_one_or_none()
+            if not prac_exists:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected practice not found.",
+                )
+            merged["default_practice_id"] = str(pid)
+
+    if "default_call_outcome" in fields_set and prefs_in.default_call_outcome is not None:
+        if prefs_in.default_call_outcome not in ALLOWED_CALL_OUTCOMES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Unsupported default call outcome.",
+            )
+        merged["default_call_outcome"] = prefs_in.default_call_outcome
+
+    if "voicemail_followup_business_days" in fields_set and prefs_in.voicemail_followup_business_days is not None:
+        merged["voicemail_followup_business_days"] = prefs_in.voicemail_followup_business_days
+
+    if "callback_default_business_days" in fields_set and prefs_in.callback_default_business_days is not None:
+        merged["callback_default_business_days"] = prefs_in.callback_default_business_days
+
+    # Assign a fresh dict so SQLAlchemy reliably marks the JSON column dirty
+    current_user.ui_preferences = dict(merged)
+    await record_audit_event(
+        db=db,
+        action="USER_PREFERENCES_UPDATED",
+        entity_type="User",
+        entity_id=str(current_user.id),
+        user_id=current_user.id,
+        target_user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        request_id=getattr(request.state, "request_id", None),
+        new_values={"updated_keys": sorted(list(fields_set))},
+    )
+    await db.commit()
+    return merged
 
 
 def _to_user_read(u: User) -> UserRead:
@@ -214,7 +345,6 @@ async def update_user(
         requested_roles = {r.lower().strip() for r in user_in.role_names}
         if not requested_roles:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one role is required.")
-        caller_is_admin = any(r.name.lower() == "admin" for r in current_user.roles)
         if "admin" in requested_roles and not caller_is_admin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

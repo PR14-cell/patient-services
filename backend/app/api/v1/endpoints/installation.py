@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr

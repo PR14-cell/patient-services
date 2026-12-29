@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import uuid
 from typing import List, Optional
-from sqlalchemy import Boolean, DateTime, String, Text, Uuid
+from sqlalchemy import Boolean, DateTime, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, UUIDPrimaryKeyMixin, TimestampMixin
 
@@ -40,3 +40,4 @@ class OrganizationSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     organization_name: Mapped[str] = mapped_column(String(255), nullable=False, default="Patient Services Hub")
     organization_subtitle: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, default="Healthcare Operations & Production Portal")
     logo_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    inactivity_timeout_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)

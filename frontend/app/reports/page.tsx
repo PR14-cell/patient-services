@@ -1,18 +1,22 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { apiClient, apiFetchBlob } from "@/lib/api";
+import { formatDisplayDate } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
-import { DateRangePresets } from "@/components/ui/DateRangePresets";
+import { DateRangePresets, DatePresetKey } from "@/components/ui/DateRangePresets";
 import {
   FileSpreadsheet,
   Download,
   FileCheck,
   AlertCircle,
+  ChevronDown,
+  ChevronUp,
+  Table2,
 } from "lucide-react";
 
 interface Practice {
@@ -27,12 +31,35 @@ interface Team {
   name: string;
 }
 
+interface PreviewRow {
+  work_date: string;
+  time: string;
+  record_code?: string | null;
+  patient_name: string;
+  account_number?: string | null;
+  insurance_name?: string | null;
+  employee_name: string;
+  direction: string;
+  attempt_number?: number | null;
+  outcome: string;
+  credit: string;
+}
+
+interface ReportPreview {
+  report_type: "interactions" | "production";
+  total_rows: number;
+  unique_patients: number;
+  credited_rows: number;
+  preview_rows: PreviewRow[];
+}
+
 export default function ReportsPage() {
   const { user, hasPermission } = useAuth();
   const canExportAll = hasPermission("reports:export");
   const { currentWorkDate } = useOrganization();
   const [startDate, setStartDate] = useState(currentWorkDate);
   const [endDate, setEndDate] = useState(currentWorkDate);
+  const [activePreset, setActivePreset] = useState<DatePresetKey>("today");
   const [selectedPracticeId, setSelectedPracticeId] = useState("");
   const [selectedTeamId, setSelectedTeamId] = useState("");
   const [selectedAttempt, setSelectedAttempt] = useState("");
@@ -40,6 +67,12 @@ export default function ReportsPage() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [exportingKey, setExportingKey] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+
+  // Pre-export live match summary & collapsible first-10-rows preview
+  const [previewType, setPreviewType] = useState<"interactions" | "production">("interactions");
+  const [previewData, setPreviewData] = useState<ReportPreview | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const [showPreviewTable, setShowPreviewTable] = useState(false);
 
   useEffect(() => {
     if (currentWorkDate) {
@@ -50,7 +83,6 @@ export default function ReportsPage() {
 
   useEffect(() => {
     if (!user) return;
-    // Include inactive practices so historical records remain filterable
     apiClient.get<Practice[]>("/practices?include_inactive=true").then(setPractices).catch((err: any) => {
       showToast(err?.message || "Failed to load practices", "error");
     });
@@ -60,6 +92,30 @@ export default function ReportsPage() {
       });
     }
   }, [user, canExportAll]);
+
+  const loadPreview = useCallback(async () => {
+    if (!user || !startDate) return;
+    setIsLoadingPreview(true);
+    try {
+      const params = new URLSearchParams({ report_type: previewType });
+      if (startDate) params.append("start_date", startDate);
+      if (endDate) params.append("end_date", endDate);
+      if (selectedPracticeId) params.append("practice_id", selectedPracticeId);
+      if (selectedTeamId) params.append("team_id", selectedTeamId);
+      if (selectedAttempt) params.append("attempt_number", selectedAttempt);
+      const data = await apiClient.get<ReportPreview>(`/reports/preview?${params.toString()}`);
+      setPreviewData(data);
+    } catch {
+      setPreviewData(null);
+    } finally {
+      setIsLoadingPreview(false);
+    }
+  }, [user, previewType, startDate, endDate, selectedPracticeId, selectedTeamId, selectedAttempt]);
+
+  useEffect(() => {
+    const t = setTimeout(loadPreview, 200);
+    return () => clearTimeout(t);
+  }, [loadPreview]);
 
   const handleDownload = async (type: "interactions" | "production", format: "xlsx" | "csv" = "xlsx") => {
     const key = `${type}_${format}`;
@@ -110,7 +166,7 @@ export default function ReportsPage() {
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Export interaction history and production summaries.
+                Preview and export interaction history and production summaries.
               </p>
             </div>
           </div>
@@ -131,9 +187,11 @@ export default function ReportsPage() {
                 baseDate={currentWorkDate}
                 startDate={startDate}
                 endDate={endDate}
-                onChange={(s, e) => {
+                activePreset={activePreset}
+                onChange={(s, e, key) => {
                   setStartDate(s);
                   setEndDate(e);
+                  setActivePreset(key);
                 }}
               />
             </div>
@@ -146,8 +204,11 @@ export default function ReportsPage() {
                 <input
                   type="date"
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    setActivePreset("custom");
+                  }}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 font-mono"
                 />
               </div>
 
@@ -158,8 +219,11 @@ export default function ReportsPage() {
                 <input
                   type="date"
                   value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  onChange={(e) => {
+                    setEndDate(e.target.value);
+                    setActivePreset("custom");
+                  }}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 font-mono"
                 />
               </div>
 
@@ -221,10 +285,113 @@ export default function ReportsPage() {
             </div>
           </div>
 
+          {/* LIVE PRE-EXPORT MATCH SUMMARY & COLLAPSIBLE PREVIEW */}
+          <div className="bg-white rounded-md border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center bg-white border border-slate-200 rounded-md p-0.5 text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewType("interactions")}
+                    className={`px-2 py-0.5 rounded-sm cursor-pointer ${
+                      previewType === "interactions"
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Interaction History
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewType("production")}
+                    className={`px-2 py-0.5 rounded-sm cursor-pointer ${
+                      previewType === "production"
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Daily Production
+                  </button>
+                </div>
+                <div className="text-slate-600 font-mono tabular-nums text-[11px]">
+                  {isLoadingPreview ? (
+                    "Calculating matches..."
+                  ) : previewData ? (
+                    <>
+                      Matching rows: <strong className="text-slate-900">{previewData.total_rows}</strong>
+                      {" • "}Unique patients: <strong className="text-slate-900">{previewData.unique_patients}</strong>
+                      {" • "}Credited: <strong className="text-blue-700">{previewData.credited_rows}</strong>
+                    </>
+                  ) : (
+                    "Preview unavailable"
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPreviewTable((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                <span>{showPreviewTable ? "Hide preview" : "Preview first 10 rows"}</span>
+                {showPreviewTable ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+
+            {showPreviewTable && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px] border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50/70 text-slate-500 border-b border-slate-200 font-medium">
+                      <th className="py-1.5 px-2.5 whitespace-nowrap">Date / Time</th>
+                      <th className="py-1.5 px-2.5 whitespace-nowrap">Record ID</th>
+                      <th className="py-1.5 px-2.5">Patient</th>
+                      <th className="py-1.5 px-2.5 whitespace-nowrap">Account #</th>
+                      <th className="py-1.5 px-2.5">Insurance</th>
+                      <th className="py-1.5 px-2.5">Employee</th>
+                      <th className="py-1.5 px-2.5 whitespace-nowrap">Dir / Att</th>
+                      <th className="py-1.5 px-2.5">Outcome</th>
+                      <th className="py-1.5 px-2.5 text-right whitespace-nowrap">Credit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {!previewData || previewData.preview_rows.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="py-6 text-center text-slate-400">
+                          No matching rows for the selected filters.
+                        </td>
+                      </tr>
+                    ) : (
+                      previewData.preview_rows.map((r, i) => (
+                        <tr key={i} className="hover:bg-slate-50/70">
+                          <td className="py-1.5 px-2.5 font-mono tabular-nums whitespace-nowrap">
+                            {formatDisplayDate(r.work_date)} <span className="text-slate-400">{r.time}</span>
+                          </td>
+                          <td className="py-1.5 px-2.5 font-mono text-blue-700 whitespace-nowrap">
+                            {r.record_code || "—"}
+                          </td>
+                          <td className="py-1.5 px-2.5 font-medium text-slate-900">{r.patient_name}</td>
+                          <td className="py-1.5 px-2.5 font-mono whitespace-nowrap">{r.account_number || "—"}</td>
+                          <td className="py-1.5 px-2.5 truncate max-w-[120px]">{r.insurance_name || "—"}</td>
+                          <td className="py-1.5 px-2.5 whitespace-nowrap">{r.employee_name}</td>
+                          <td className="py-1.5 px-2.5 whitespace-nowrap">
+                            {r.direction}{r.attempt_number ? ` #${r.attempt_number}` : ""}
+                          </td>
+                          <td className="py-1.5 px-2.5">{r.outcome}</td>
+                          <td className="py-1.5 px-2.5 text-right font-mono tabular-nums font-semibold">
+                            {r.credit}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           {/* DUAL EXCEL EXPORT CARDS */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            
-            {/* Card 1: Full Interaction History */}
             <div className="bg-white rounded-md border border-slate-200 shadow-sm p-4 flex flex-col justify-between space-y-4 hover:border-slate-400 transition">
               <div>
                 <div className="w-8 h-8 rounded-md bg-slate-100 text-slate-800 flex items-center justify-center mb-2.5 border border-slate-200">
@@ -258,7 +425,6 @@ export default function ReportsPage() {
               </div>
             </div>
 
-            {/* Card 2: Qualifying Daily Production */}
             <div className="bg-white rounded-md border border-slate-200 shadow-sm p-4 flex flex-col justify-between space-y-4 hover:border-slate-400 transition">
               <div>
                 <div className="w-8 h-8 rounded-md bg-slate-100 text-slate-800 flex items-center justify-center mb-2.5 border border-slate-200">
@@ -291,7 +457,6 @@ export default function ReportsPage() {
                 </button>
               </div>
             </div>
-
           </div>
         </div>
       </AppShell>

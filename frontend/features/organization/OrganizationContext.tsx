@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { apiClient } from "@/lib/api";
+import { setClinicTimezone } from "@/lib/date";
 
 export interface OrganizationData {
   id?: string;
@@ -12,6 +13,7 @@ export interface OrganizationData {
   email?: string | null;
   reporting_timezone: string;
   current_work_date: string;
+  inactivity_timeout_minutes?: number;
 }
 
 interface OrganizationContextType {
@@ -20,12 +22,14 @@ interface OrganizationContextType {
   logoUrl: string | null;
   reportingTimezone: string;
   currentWorkDate: string;
+  inactivityTimeoutMinutes: number;
   isLoading: boolean;
   refreshOrganization: () => Promise<void>;
   updateOrganization: (branding: {
     organization_name?: string;
     organization_subtitle?: string;
     logo_url?: string | null;
+    inactivity_timeout_minutes?: number;
   }) => Promise<void>;
 }
 
@@ -35,6 +39,7 @@ const defaultOrganization: OrganizationData = {
   logo_url: null,
   reporting_timezone: "America/New_York",
   current_work_date: new Date().toISOString().split("T")[0],
+  inactivity_timeout_minutes: 15,
 };
 
 const OrganizationContext = createContext<OrganizationContextType>({
@@ -43,6 +48,7 @@ const OrganizationContext = createContext<OrganizationContextType>({
   logoUrl: null,
   reportingTimezone: defaultOrganization.reporting_timezone,
   currentWorkDate: defaultOrganization.current_work_date,
+  inactivityTimeoutMinutes: 15,
   isLoading: true,
   refreshOrganization: async () => {},
   updateOrganization: async () => {},
@@ -55,10 +61,14 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   const fetchOrganization = useCallback(async () => {
     try {
       const data = await apiClient.get<OrganizationData>("/organization");
+      if (data.reporting_timezone) {
+        setClinicTimezone(data.reporting_timezone);
+      }
       setOrg({
         ...data,
         organization_name: data.organization_name || "Patient Services Hub",
         organization_subtitle: data.organization_subtitle || "",
+        inactivity_timeout_minutes: data.inactivity_timeout_minutes || 15,
       });
       if (typeof document !== "undefined") {
         document.title = data.organization_name || "Patient Services Hub";
@@ -87,6 +97,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
     organization_name?: string;
     organization_subtitle?: string;
     logo_url?: string | null;
+    inactivity_timeout_minutes?: number;
   }) => {
     let updated: OrganizationData;
     try {
@@ -160,6 +171,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
         logoUrl: org.logo_url || null,
         reportingTimezone: org.reporting_timezone || "America/New_York",
         currentWorkDate: org.current_work_date || new Date().toISOString().split("T")[0],
+        inactivityTimeoutMinutes: org.inactivity_timeout_minutes || 15,
         isLoading,
         refreshOrganization: fetchOrganization,
         updateOrganization,

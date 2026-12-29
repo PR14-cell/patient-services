@@ -8,7 +8,8 @@ import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
 import { useInteractionModal } from "@/components/interactions/InteractionModalContext";
 import { formatDisplayDate } from "@/lib/date";
-import { DateRangePresets } from "@/components/ui/DateRangePresets";
+import { DateRangePresets, DatePresetKey } from "@/components/ui/DateRangePresets";
+import { OutcomeDrilldownModal, OutcomeFilterConfig } from "@/components/dashboard/OutcomeDrilldownModal";
 import {
   PhoneCall,
   Users,
@@ -30,6 +31,15 @@ interface EmployeeMetrics {
   unique_patients_worked: number;
   patient_level_production_credits: number;
   non_creditable_additional_interactions: number;
+  incoming_calls?: number;
+  outgoing_calls?: number;
+  appointments_booked?: number;
+  appointments_confirmed?: number;
+  cancellations?: number;
+  rescheduled?: number;
+  voicemails?: number;
+  callbacks_logged?: number;
+  others?: number;
   target_value?: number;
   target_percentage?: number;
 }
@@ -83,7 +93,9 @@ function EmployeeDashboardContent() {
   const [recentInteractions, setRecentInteractions] = useState<InteractionItem[]>([]);
   const [startDate, setStartDate] = useState<string>(currentWorkDate || "");
   const [endDate, setEndDate] = useState<string>(currentWorkDate || "");
+  const [activePreset, setActivePreset] = useState<DatePresetKey>("today");
   const [activeQueueTab, setActiveQueueTab] = useState<"due_today" | "overdue" | "upcoming">("due_today");
+  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilterConfig | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
@@ -177,7 +189,10 @@ function EmployeeDashboardContent() {
                   <input
                     type="date"
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      setActivePreset("custom");
+                    }}
                     className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none font-mono tabular-nums cursor-pointer"
                   />
                   <span className="text-slate-400">–</span>
@@ -185,7 +200,10 @@ function EmployeeDashboardContent() {
                   <input
                     type="date"
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
+                    onChange={(e) => {
+                      setEndDate(e.target.value);
+                      setActivePreset("custom");
+                    }}
                     className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none font-mono tabular-nums cursor-pointer"
                   />
                 </div>
@@ -204,9 +222,11 @@ function EmployeeDashboardContent() {
               baseDate={currentWorkDate}
               startDate={startDate}
               endDate={endDate}
-              onChange={(s, e) => {
+              activePreset={activePreset}
+              onChange={(s, e, key) => {
                 setStartDate(s);
                 setEndDate(e);
+                setActivePreset(key);
               }}
             />
           </div>
@@ -322,6 +342,76 @@ function EmployeeDashboardContent() {
               />
             </div>
           </div>
+
+          {/* OUTCOME BREAKDOWN STRIP (CLICKABLE) */}
+          {metrics && (
+            <div className="bg-white px-4 py-3 rounded-md border border-slate-200 shadow-xs flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-slate-700 mr-1">Outcomes:</span>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Incoming Calls", callDirection: "Incoming", expectedCount: metrics.incoming_calls ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                In <strong className="font-mono tabular-nums text-slate-900">{metrics.incoming_calls ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Outgoing Calls", callDirection: "Outgoing", expectedCount: metrics.outgoing_calls ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Out <strong className="font-mono tabular-nums text-slate-900">{metrics.outgoing_calls ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Voicemail", outcome: "Voicemail", expectedCount: metrics.voicemails ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Voicemail <strong className="font-mono tabular-nums text-slate-900">{metrics.voicemails ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Confirmed", outcome: "Confirmed", expectedCount: metrics.appointments_confirmed ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Confirmed <strong className="font-mono tabular-nums text-slate-900">{metrics.appointments_confirmed ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Booked", outcome: "Appointment Booked", expectedCount: metrics.appointments_booked ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 transition cursor-pointer"
+              >
+                Booked <strong className="font-mono tabular-nums text-emerald-700">{metrics.appointments_booked ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Rescheduled", outcome: "Rescheduled", expectedCount: metrics.rescheduled ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Rescheduled <strong className="font-mono tabular-nums text-blue-700">{metrics.rescheduled ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Cancelled", outcome: "Cancellation", expectedCount: metrics.cancellations ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-red-50 hover:border-red-300 text-slate-700 transition cursor-pointer"
+              >
+                Cancelled <strong className="font-mono tabular-nums text-red-600">{metrics.cancellations ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Callback", outcome: "Call Back", expectedCount: metrics.callbacks_logged ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-amber-50 hover:border-amber-300 text-slate-700 transition cursor-pointer"
+              >
+                Callback <strong className="font-mono tabular-nums text-amber-700">{metrics.callbacks_logged ?? 0}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutcomeFilter({ label: "Others", outcome: "Others", expectedCount: metrics.others ?? 0 })}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer"
+              >
+                Others <strong className="font-mono tabular-nums text-slate-900">{metrics.others ?? 0}</strong>
+              </button>
+            </div>
+          )}
 
           {/* TWO COLUMN SECTION: PRIORITIZED FOLLOW-UP QUEUE & TODAY'S ACTIVITY */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -496,6 +586,14 @@ function EmployeeDashboardContent() {
             </div>
 
           </div>
+          <OutcomeDrilldownModal
+            filter={outcomeFilter}
+            initialStartDate={startDate}
+            initialEndDate={endDate}
+            employeeId={user?.id}
+            onClose={() => setOutcomeFilter(null)}
+            onUpdated={loadDashboardData}
+          />
         </div>
   );
 }

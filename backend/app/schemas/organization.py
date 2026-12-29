@@ -19,12 +19,14 @@ class OrganizationRead(BaseModel):
     email: Optional[str] = None
     reporting_timezone: str = "America/New_York"
     current_work_date: date
+    inactivity_timeout_minutes: int = 15
 
 
 class OrganizationUpdate(BaseModel):
     organization_name: Optional[str] = Field(None, min_length=1, max_length=255)
     organization_subtitle: Optional[str] = Field(None, max_length=255)
     logo_url: Optional[str] = None
+    inactivity_timeout_minutes: Optional[int] = Field(None, ge=5, le=120)
 
     @field_validator("logo_url")
     @classmethod

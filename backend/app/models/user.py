@@ -30,6 +30,8 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     custom_call_sources: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     # Global note template IDs hidden/replaced by this user (leaves global rows intact for others)
     hidden_note_template_ids: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    # Per-user saved workflow defaults (queue scope, practice filter, call outcome, follow-up offsets)
+    ui_preferences: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
     roles: Mapped[List[Role]] = relationship(
         Role,

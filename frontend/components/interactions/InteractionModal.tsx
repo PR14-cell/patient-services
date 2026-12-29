@@ -3,12 +3,19 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { apiClient } from "@/lib/api";
-import { formatDisplayDate } from "@/lib/date";
+import { formatDisplayDate, formatDisplayTime } from "@/lib/date";
+import {
+  DEFAULT_USER_PREFERENCES,
+  UserPreferences,
+  addBusinessDays,
+  fetchUserPreferences,
+} from "@/lib/preferences";
 import { showToast } from "@/lib/toast";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useOrganization } from "@/features/organization/OrganizationContext";
 import { MyNoteTemplatesModal } from "@/components/interactions/MyNoteTemplatesModal";
 import { ManageCallSourcesModal } from "@/components/interactions/ManageCallSourcesModal";
+import { InsuranceNameInput } from "@/components/ui/InsuranceNameInput";
 import {
   Search,
   UserPlus,
@@ -50,7 +57,7 @@ interface PatientLookupResult {
   full_name: string;
   phone_number: string;
   email?: string;
-  address?: string;
+  insurance_name?: string;
   account_number?: string | null;
   account_number_masked?: string;
   open_follow_ups: OpenFollowUp[];
@@ -62,6 +69,8 @@ interface InteractionLogItem {
   work_date: string;
   interaction_timestamp: string;
   call_direction: string;
+  call_source?: string | null;
+  sequence_id?: string | null;
   attempt_number: number;
   call_outcome: string;
   notes: string;
@@ -91,10 +100,18 @@ interface InteractionModalProps {
   onSuccess?: () => void;
   preselectedPatientId?: string;
   preselectedFollowUpId?: string;
+  preselectedAppointmentId?: string;
   initialStep?: "lookup" | "create_patient";
+  defaultCallSource?: string;
+  contextBanner?: string;
+  isCallback?: boolean;
+  showCancelInsteadOfBack?: boolean;
+  hasNext?: boolean;
+  onSaveAndNext?: () => void;
 }
 
 const CALL_SOURCE_PRESETS = [
+  "Phone",
   "Queue",
   "Outreach",
   "Callback List",
@@ -141,7 +158,14 @@ export function InteractionModal({
   onSuccess,
   preselectedPatientId,
   preselectedFollowUpId,
+  preselectedAppointmentId,
   initialStep = "lookup",
+  defaultCallSource,
+  contextBanner,
+  isCallback = false,
+  showCancelInsteadOfBack = false,
+  hasNext = false,
+  onSaveAndNext,
 }: InteractionModalProps) {
   const { user } = useAuth();
   const { organizationName, currentWorkDate } = useOrganization();
@@ -161,7 +185,7 @@ export function InteractionModal({
   const [patientLogs, setPatientLogs] = useState<InteractionLogItem[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
   const searchSeqRef = useRef(0);
-  const [showLogs, setShowLogs] = useState(true);
+  const [showLogs, setShowLogs] = useState(false);
 
   // Practices list for creating patient
   const [practices, setPractices] = useState<Practice[]>([]);
@@ -172,6 +196,7 @@ export function InteractionModal({
   const [manageTemplatesOpen, setManageTemplatesOpen] = useState(false);
   const [callSources, setCallSources] = useState<string[]>(CALL_SOURCE_PRESETS);
   const [manageCallSourcesOpen, setManageCallSourcesOpen] = useState(false);
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
 
   // New Patient Form
   const [newPatient, setNewPatient] = useState({
@@ -180,7 +205,7 @@ export function InteractionModal({
     phone_number: "",
     account_number: "",
     email: "",
-    address: "",
+    insurance_name: "",
   });
   const [patientCreateError, setPatientCreateError] = useState<string | null>(null);
   const [duplicateMatches, setDuplicateMatches] = useState<
@@ -189,7 +214,7 @@ export function InteractionModal({
 
   // Interaction Form
   const [callDirection, setCallDirection] = useState<"Incoming" | "Outgoing">("Outgoing");
-  const [callSource, setCallSource] = useState("");
+  const [callSource, setCallSource] = useState("Phone");
   const [callOutcome, setCallOutcome] = useState("Voicemail");
   const [notes, setNotes] = useState("");
   const [appointmentDate, setAppointmentDate] = useState("");
@@ -197,8 +222,11 @@ export function InteractionModal({
   const [callbackDate, setCallbackDate] = useState("");
   const [callbackTime, setCallbackTime] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
+  const [completeCallback, setCompleteCallback] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [interactionError, setInteractionError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const submitModeRef = useRef<"close" | "next">("close");
 
   // Load practices once (cached until practices_updated event fires)
   useEffect(() => {
@@ -339,28 +367,59 @@ export function InteractionModal({
     if (!isOpen) return;
 
     setCallDirection("Outgoing");
-    setCallSource("");
-    setCallOutcome("Voicemail");
+    setCallSource(defaultCallSource || "Phone");
     setNotes("");
     setAppointmentDate("");
     setAppointmentTime("");
     setCallbackDate("");
     setCallbackTime("");
     setFollowUpDate("");
+    setCompleteCallback(true);
+    setShowLogs(false);
     setPatientCreateError(null);
     setInteractionError(null);
+    submitModeRef.current = "close";
+
+    // Apply saved per-login defaults (Call Outcome + auto-suggested Follow-up/Callback business-day offset)
+    let cancelledPrefs = false;
+    fetchUserPreferences(user?.id)
+      .then((prefs) => {
+        if (cancelledPrefs) return;
+        setUserPrefs(prefs);
+        setCallOutcome(prefs.default_call_outcome || "Voicemail");
+        if (prefs.default_call_outcome === "Voicemail" && prefs.voicemail_followup_business_days > 0) {
+          setFollowUpDate(addBusinessDays(currentWorkDate, prefs.voicemail_followup_business_days));
+        } else if (prefs.default_call_outcome === "Call Back" && prefs.callback_default_business_days > 0) {
+          setCallbackDate(addBusinessDays(currentWorkDate, prefs.callback_default_business_days));
+        }
+      })
+      .catch(() => {
+        if (cancelledPrefs) return;
+        setCallOutcome("Voicemail");
+        setFollowUpDate(addBusinessDays(currentWorkDate, 1));
+      });
 
     if (preselectedPatientId) {
+      // Clear stale previous patient immediately so insurance/info never flashes outdated values
+      setSelectedPatient(null);
+      setPatientLogs([]);
+      let cancelled = false;
       apiClient
         .get<PatientLookupResult>(`/patients/${preselectedPatientId}`)
         .then((pat) => {
+          if (cancelled) return;
           setSelectedPatient(pat);
           setStep("interaction");
         })
         .catch(() => {
+          if (cancelled) return;
           setInteractionError("Failed to load patient details.");
           setStep("lookup");
         });
+      return () => {
+        cancelled = true;
+        cancelledPrefs = true;
+      };
     } else {
       setStep(initialStep);
       setSearchResults([]);
@@ -369,8 +428,20 @@ export function InteractionModal({
       setSearchPhone("");
       setSelectedPatient(null);
       setPatientLogs([]);
+      setDuplicateMatches([]);
+      setNewPatient({
+        practice_id: cachedPractices?.[0]?.id || "",
+        full_name: "",
+        phone_number: "",
+        account_number: "",
+        email: "",
+        insurance_name: "",
+      });
+      return () => {
+        cancelledPrefs = true;
+      };
     }
-  }, [isOpen, preselectedPatientId, initialStep]);
+  }, [isOpen, preselectedPatientId, preselectedFollowUpId, preselectedAppointmentId, initialStep, defaultCallSource, user?.id, currentWorkDate]);
 
   // Live autocomplete search suggestions while typing
   useEffect(() => {
@@ -483,7 +554,7 @@ export function InteractionModal({
         phone_number: newPatient.phone_number.trim(),
         account_number: newPatient.account_number.trim() || undefined,
         email: newPatient.email.trim() || undefined,
-        address: newPatient.address.trim() || undefined,
+        insurance_name: newPatient.insurance_name.trim() || undefined,
       });
 
       setSelectedPatient({
@@ -522,10 +593,12 @@ export function InteractionModal({
         call_outcome: callOutcome,
         notes: notes.trim(),
         originating_follow_up_id: preselectedFollowUpId || undefined,
+        appointment_id: preselectedAppointmentId || undefined,
+        complete_follow_up: preselectedFollowUpId ? completeCallback : true,
       };
 
       if (callDirection === "Outgoing") {
-        payload.call_source = callSource.trim() || "Manual Outreach";
+        payload.call_source = callSource.trim() || "Phone";
       }
 
       if (callOutcome === "Appointment Booked" || callOutcome === "Rescheduled") {
@@ -556,7 +629,10 @@ export function InteractionModal({
 
       const res = await apiClient.post<any>("/interactions", payload);
 
-      // Immediate state & cache invalidation + close modal
+      const mode = submitModeRef.current;
+      submitModeRef.current = "close";
+
+      // Immediate state & cache invalidation + close or advance to next queued patient
       if (onSuccess) onSuccess();
       if (typeof window !== "undefined") {
         window.dispatchEvent(
@@ -565,7 +641,11 @@ export function InteractionModal({
           })
         );
       }
-      onClose();
+      if (mode === "next" && onSaveAndNext) {
+        onSaveAndNext();
+      } else {
+        onClose();
+      }
     } catch (err: any) {
       setInteractionError(err?.message || "Failed to record interaction.");
     } finally {
@@ -574,7 +654,18 @@ export function InteractionModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={step === "lookup" ? "Find Patient" : step === "create_patient" ? "New Patient" : "Log Interaction"}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !manageTemplatesOpen && !manageCallSourcesOpen) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white rounded-lg shadow-xl border border-slate-200 overflow-hidden">
         
         {/* Modal Header */}
@@ -647,7 +738,7 @@ export function InteractionModal({
                       phone_number: formatPhoneInput(searchPhone.trim()),
                       account_number: searchAccount.trim(),
                       email: "",
-                      address: "",
+                      insurance_name: "",
                     });
                     setPatientCreateError(null);
                     setStep("create_patient");
@@ -691,7 +782,7 @@ export function InteractionModal({
                           phone_number: formatPhoneInput(searchPhone.trim()),
                           account_number: searchAccount.trim(),
                           email: "",
-                          address: "",
+                          insurance_name: "",
                         });
                         setPatientCreateError(null);
                         setStep("create_patient");
@@ -721,6 +812,7 @@ export function InteractionModal({
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             Phone: <span className="font-medium text-slate-800 font-mono tabular-nums">{pat.phone_number}</span>
                             {pat.practice_name && ` • Facility: ${pat.practice_name}`}
+                            {pat.insurance_name && ` • Insurance: ${pat.insurance_name}`}
                           </div>
 
                           {pat.last_interaction && (
@@ -788,18 +880,18 @@ export function InteractionModal({
                       </span>
                       <button
                         type="button"
-                        onClick={async () => {
-                          try {
-                            const pat = await apiClient.get<PatientLookupResult>(`/patients/${m.patient_id}`);
-                            setSelectedPatient({ ...pat, open_follow_ups: [], last_interaction: undefined });
-                            setStep("interaction");
-                          } catch {
-                            setPatientCreateError("Failed to load existing patient.");
+                        onClick={() => {
+                          if (typeof window !== "undefined") {
+                            window.dispatchEvent(
+                              new CustomEvent("open_patient_chart", {
+                                detail: { patientId: m.patient_id },
+                              })
+                            );
                           }
                         }}
-                        className="text-blue-700 hover:underline font-medium shrink-0"
+                        className="text-blue-700 hover:underline font-medium shrink-0 cursor-pointer"
                       >
-                        Use existing
+                        Open Existing Chart
                       </button>
                     </div>
                   ))}
@@ -897,14 +989,12 @@ export function InteractionModal({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Address (Optional)
+                  Insurance Name (Optional)
                 </label>
-                <input
-                  type="text"
-                  placeholder="123 Main St, Springfield"
-                  value={newPatient.address}
-                  onChange={(e) => setNewPatient({ ...newPatient, address: e.target.value })}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                <InsuranceNameInput
+                  value={newPatient.insurance_name}
+                  onChange={(val) => setNewPatient({ ...newPatient, insurance_name: val })}
+                  placeholder="e.g. Blue Cross Blue Shield, Aetna..."
                 />
               </div>
             </div>
@@ -913,10 +1003,10 @@ export function InteractionModal({
             <div className="shrink-0 px-5 py-3 bg-slate-50 flex items-center justify-between border-t border-slate-200">
               <button
                 type="button"
-                onClick={() => setStep("lookup")}
-                className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                onClick={() => (showCancelInsteadOfBack ? onClose() : setStep("lookup"))}
+                className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
               >
-                Back to Lookup
+                {showCancelInsteadOfBack ? "Cancel" : "Back to Lookup"}
               </button>
               <button
                 type="submit"
@@ -931,20 +1021,42 @@ export function InteractionModal({
 
         {/* STEP 3: INTERACTION ENTRY FORM */}
         {step === "interaction" && selectedPatient && (
-          <form onSubmit={handleSubmitInteraction} className="flex-1 min-h-0 flex flex-col">
-            <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3.5">
+          <form
+            ref={formRef}
+            onSubmit={handleSubmitInteraction}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !isSubmitting && notes.trim()) {
+                e.preventDefault();
+                submitModeRef.current = "close";
+                formRef.current?.requestSubmit();
+              }
+            }}
+            className="flex-1 min-h-0 flex flex-col"
+          >
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5">
+            {/* Follow-up / Appointment Context Banner */}
+            {contextBanner && (
+              <div className="px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-md text-[11px] font-medium text-blue-900 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span className="truncate">{contextBanner}</span>
+              </div>
+            )}
+
             {/* Selected Patient Banner */}
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-md flex items-center justify-between text-xs">
-              <div>
+            <div className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-md flex items-center justify-between gap-2 text-xs">
+              <div className="min-w-0 truncate">
                 <span className="font-semibold text-slate-900">{selectedPatient.full_name}</span>
                 {selectedPatient.record_code && (
-                  <span className="ml-2 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                  <span className="ml-1.5 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
                     {selectedPatient.record_code}
                   </span>
                 )}
-                <span className="text-slate-500 ml-2 font-mono tabular-nums">Phone: {selectedPatient.phone_number}</span>
+                <span className="text-slate-500 ml-1.5 font-mono tabular-nums">{selectedPatient.phone_number}</span>
+                {selectedPatient.insurance_name && (
+                  <span className="text-slate-600 ml-1.5 font-medium">• {selectedPatient.insurance_name}</span>
+                )}
                 {(selectedPatient.account_number || selectedPatient.account_number_masked) && (
-                  <span className="text-slate-500 ml-2 font-mono">
+                  <span className="text-slate-500 ml-1.5 font-mono">
                     ({selectedPatient.account_number || selectedPatient.account_number_masked})
                   </span>
                 )}
@@ -952,57 +1064,84 @@ export function InteractionModal({
               <button
                 type="button"
                 onClick={() => setStep("lookup")}
-                className="text-blue-600 hover:underline font-medium text-[11px]"
+                className="text-blue-600 hover:underline font-medium text-[11px] shrink-0 cursor-pointer"
               >
-                Change Patient
+                Change
               </button>
             </div>
 
-            {/* Previous Logs for Existing Patient */}
+            {/* Collapsed 1-Line Previous Logs Summary */}
+            {(() => {
+              const outgoingAttemptCount = patientLogs.filter((l) => l.call_direction === "Outgoing").length;
+              const latestLog = patientLogs[0];
+              return (
             <div className="border border-slate-200 rounded-md overflow-hidden bg-white">
               <button
                 type="button"
                 onClick={() => setShowLogs((prev) => !prev)}
-                className="w-full px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+                className="w-full px-2.5 py-1.5 bg-slate-50 flex items-center justify-between gap-2 text-[11px] text-slate-700 hover:bg-slate-100 transition cursor-pointer"
               >
-                <span className="flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Previous Logs ({isLoadingLogs ? "..." : patientLogs.length})</span>
+                <span className="flex items-center gap-1.5 min-w-0 truncate">
+                  <Clock className="w-3 h-3 text-slate-500 shrink-0" />
+                  {isLoadingLogs ? (
+                    <span className="text-slate-400">Loading previous logs...</span>
+                  ) : patientLogs.length === 0 ? (
+                    <span className="text-slate-500">Previous Logs: None (0 attempts)</span>
+                  ) : (
+                    <span className="truncate">
+                      <span className="font-semibold text-slate-900">Last: {latestLog.call_outcome}</span>{" "}
+                      on <span className="font-mono tabular-nums">{formatDisplayDate(latestLog.work_date)}</span>{" "}
+                      <span className="text-slate-500">
+                        ({latestLog.call_direction}
+                        {latestLog.call_direction === "Outgoing" ? ` #${latestLog.attempt_number}` : ""}
+                        {latestLog.call_source ? ` • ${latestLog.call_source}` : ""})
+                      </span>
+                      {latestLog.notes && (
+                        <span className="text-slate-500 italic"> — &quot;{latestLog.notes}&quot;</span>
+                      )}
+                    </span>
+                  )}
                 </span>
-                <span className="text-[11px] text-blue-600 font-medium">
-                  {showLogs ? "Hide" : "Show"}
+                <span className="flex items-center gap-2 shrink-0">
+                  {!isLoadingLogs && outgoingAttemptCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 font-mono text-[10px] font-semibold">
+                      {outgoingAttemptCount} {outgoingAttemptCount === 1 ? "attempt" : "attempts"}
+                    </span>
+                  )}
+                  <span className="text-[11px] text-blue-600 font-medium">
+                    {showLogs ? "Hide" : patientLogs.length > 0 ? `Show all (${patientLogs.length})` : "Show"}
+                  </span>
                 </span>
               </button>
 
               {showLogs && (
-                <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 px-3">
+                <div className="max-h-32 overflow-y-auto divide-y divide-slate-100 px-3 border-t border-slate-200">
                   {isLoadingLogs ? (
-                    <div className="py-3 text-center text-[11px] text-slate-400">
+                    <div className="py-2.5 text-center text-[11px] text-slate-400">
                       Loading previous logs...
                     </div>
                   ) : patientLogs.length === 0 ? (
-                    <div className="py-3 text-center text-[11px] text-slate-400">
+                    <div className="py-2.5 text-center text-[11px] text-slate-400">
                       No previous logs for this patient.
                     </div>
                   ) : (
                     patientLogs.map((log) => (
-                      <div key={log.id} className="py-2 space-y-0.5 text-xs">
+                      <div key={log.id} className="py-1.5 space-y-0.5 text-xs">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-mono text-[11px] font-semibold text-slate-800 tabular-nums">
+                            <span className="font-mono text-[10px] font-semibold text-slate-800 tabular-nums">
                               {formatDisplayDate(log.work_date)}
                             </span>
                             <span className="text-[10px] text-slate-400 font-mono tabular-nums">
-                              {new Date(log.interaction_timestamp).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
+                              {formatDisplayTime(log.interaction_timestamp)}
                             </span>
                             <span className="text-[11px] font-medium text-blue-700">
                               • {log.call_outcome}
                             </span>
                             <span className="text-[10px] text-slate-500">
-                              ({log.call_direction} #{log.attempt_number})
+                              ({log.call_direction}
+                              {log.call_direction === "Outgoing" ? ` #${log.attempt_number}` : ""}
+                              {log.call_source ? ` • ${log.call_source}` : ""})
                             </span>
                           </div>
                           {log.employee_name && (
@@ -1020,37 +1159,52 @@ export function InteractionModal({
                 </div>
               )}
             </div>
+              );
+            })()}
 
             {interactionError && (
-              <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md flex items-center gap-2">
+              <div className="p-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                 <span>{interactionError}</span>
               </div>
             )}
 
-            {/* Read-Only Context Fields */}
-            <div className="grid grid-cols-2 gap-2 bg-slate-50 p-2.5 rounded-md border border-slate-200 text-xs text-slate-600">
+            {/* Compact 2×2 Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {/* Row 1 Col 1: Call Direction */}
               <div>
-                <span className="text-slate-500">Logged by:</span>
-                <div className="text-slate-900 font-medium truncate">{user?.full_name}</div>
-              </div>
-              <div>
-                <span className="text-slate-500">Work Date:</span>
-                <div className="text-slate-900 font-medium font-mono tabular-nums">{formatDisplayDate(currentWorkDate)}</div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Call Direction */}
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Call Direction <span className="text-red-500">*</span>
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    Call Direction <span className="text-red-500">*</span>
+                  </label>
+                  {callDirection === "Outgoing" && !isLoadingLogs && (() => {
+                    const latest = patientLogs[0];
+                    const resolving = new Set(["appointment booked", "confirmed", "cancellation"]);
+                    const continueSeq =
+                      latest &&
+                      (latest.work_date === currentWorkDate ||
+                        !resolving.has(latest.call_outcome.trim().toLowerCase()));
+                    const activeSeqId = continueSeq ? latest?.sequence_id : null;
+                    const maxAttempt = patientLogs
+                      .filter(
+                        (l) =>
+                          l.call_direction === "Outgoing" &&
+                          (l.work_date === currentWorkDate ||
+                            (activeSeqId && l.sequence_id === activeSeqId))
+                      )
+                      .reduce((max, l) => Math.max(max, l.attempt_number || 0), 0);
+                    return (
+                      <span className="text-[10px] font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                        Attempt #{maxAttempt + 1}
+                      </span>
+                    );
+                  })()}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => setCallDirection("Outgoing")}
-                    className={`py-1.5 text-xs font-medium rounded-md border text-center transition ${
+                    className={`py-1.5 text-xs font-medium rounded-md border text-center transition cursor-pointer ${
                       callDirection === "Outgoing"
                         ? "bg-slate-900 text-white border-slate-900 shadow-xs"
                         : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
@@ -1061,7 +1215,7 @@ export function InteractionModal({
                   <button
                     type="button"
                     onClick={() => setCallDirection("Incoming")}
-                    className={`py-1.5 text-xs font-medium rounded-md border text-center transition ${
+                    className={`py-1.5 text-xs font-medium rounded-md border text-center transition cursor-pointer ${
                       callDirection === "Incoming"
                         ? "bg-slate-900 text-white border-slate-900 shadow-xs"
                         : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
@@ -1072,18 +1226,18 @@ export function InteractionModal({
                 </div>
               </div>
 
-              {/* Call Source (Required when Outgoing) */}
+              {/* Row 1 Col 2: Call Source */}
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-medium text-slate-700">
+                  <label className="block text-[11px] font-medium text-slate-700">
                     Call Source {callDirection === "Outgoing" && <span className="text-red-500">*</span>}
                   </label>
                   <button
                     type="button"
                     onClick={() => setManageCallSourcesOpen(true)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
                   >
-                    <Settings2 className="w-3 h-3" />
+                    <Settings2 className="w-2.5 h-2.5" />
                     <span>Edit list</span>
                   </button>
                 </div>
@@ -1094,7 +1248,7 @@ export function InteractionModal({
                   value={callSource}
                   required={callDirection === "Outgoing"}
                   onChange={(e) => setCallSource(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 />
                 <datalist id="call-source-presets">
                   {callSources.map((src) => (
@@ -1103,15 +1257,23 @@ export function InteractionModal({
                 </datalist>
               </div>
 
-              {/* Call Outcome */}
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+              {/* Row 2 Col 1: Call Outcome */}
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
                   Call Outcome <span className="text-red-500">*</span>
                 </label>
                 <select
                   value={callOutcome}
-                  onChange={(e) => setCallOutcome(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setCallOutcome(next);
+                    if (next === "Voicemail" && !followUpDate && userPrefs.voicemail_followup_business_days > 0) {
+                      setFollowUpDate(addBusinessDays(currentWorkDate, userPrefs.voicemail_followup_business_days));
+                    } else if (next === "Call Back" && !callbackDate && userPrefs.callback_default_business_days > 0) {
+                      setCallbackDate(addBusinessDays(currentWorkDate, userPrefs.callback_default_business_days));
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white"
                 >
                   <option value="Voicemail">Voicemail</option>
                   <option value="Confirmed">Confirmed</option>
@@ -1123,178 +1285,191 @@ export function InteractionModal({
                 </select>
               </div>
 
-              {/* CONDITIONAL: Appointment Booked / Rescheduled */}
-              {(callOutcome === "Appointment Booked" || callOutcome === "Rescheduled") && (
-                <>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      {callOutcome === "Rescheduled" ? "New Appointment Date" : "Appointment Date"}{" "}
-                      <span className="text-red-500">*</span>
-                    </label>
+              {/* Row 2 Col 2: Follow-up / Appointment / Callback Date */}
+              {callOutcome === "Appointment Booked" || callOutcome === "Rescheduled" ? (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    {callOutcome === "Rescheduled" ? "New Appt Date" : "Appointment Date"}{" "}
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <div className="flex gap-1.5">
                     <input
                       type="date"
                       required
                       value={appointmentDate}
                       onChange={(e) => setAppointmentDate(e.target.value)}
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                      className="flex-1 min-w-0 px-2 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Appointment Time (Optional)
-                    </label>
                     <input
                       type="time"
                       value={appointmentTime}
                       onChange={(e) => setAppointmentTime(e.target.value)}
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                      title="Appointment Time (Optional)"
+                      className="w-[100px] shrink-0 px-1.5 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
                     />
                   </div>
-                </>
-              )}
-
-              {/* CONDITIONAL: Call Back */}
-              {callOutcome === "Call Back" && (
-                <>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Callback Date <span className="text-red-500">*</span>
-                    </label>
+                </div>
+              ) : callOutcome === "Call Back" ? (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Callback Date <span className="text-red-500">*</span>
+                  </label>
+                  <div className="flex gap-1.5">
                     <input
                       type="date"
                       required
                       value={callbackDate}
                       onChange={(e) => setCallbackDate(e.target.value)}
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                      className="flex-1 min-w-0 px-2 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Preferred Time (Optional)
-                    </label>
                     <input
                       type="time"
                       value={callbackTime}
                       onChange={(e) => setCallbackTime(e.target.value)}
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                      title="Preferred Time (Optional)"
+                      className="w-[100px] shrink-0 px-1.5 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
                     />
                   </div>
-                </>
-              )}
-
-              {/* CONDITIONAL: Voicemail or optional follow-up */}
-              {(callOutcome === "Voicemail" ||
-                callOutcome === "Confirmed" ||
-                callOutcome === "Cancellation" ||
-                callOutcome === "Others") && (
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Schedule Follow-up Date {callOutcome === "Voicemail" ? "(Recommended)" : "(Optional)"}
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Follow-up Date{" "}
+                    {callOutcome === "Voicemail"
+                      ? userPrefs.voicemail_followup_business_days > 0
+                        ? `(Auto: +${userPrefs.voicemail_followup_business_days} bus. day${userPrefs.voicemail_followup_business_days === 1 ? "" : "s"})`
+                        : "(Rec.)"
+                      : "(Optional)"}
                   </label>
                   <input
                     type="date"
                     value={followUpDate}
                     onChange={(e) => setFollowUpDate(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 font-mono"
                   />
+                </div>
+              )}
+
+              {/* Pre-checked Callback Completion Option */}
+              {(isCallback || !!preselectedFollowUpId) && (
+                <div className="sm:col-span-2">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-800 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={completeCallback}
+                      onChange={(e) => setCompleteCallback(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span className="font-medium">Mark callback complete</span>
+                    <span className="text-[11px] text-slate-500">upon saving this interaction</span>
+                  </label>
                 </div>
               )}
 
               {/* Interaction Notes */}
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-medium text-slate-700">
+                  <label className="block text-[11px] font-medium text-slate-700">
                     Interaction Notes <span className="text-red-500">*</span>
                   </label>
                   <button
                     type="button"
                     onClick={() => setManageTemplatesOpen(true)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
                   >
-                    <Settings2 className="w-3 h-3" />
+                    <Settings2 className="w-2.5 h-2.5" />
                     <span>Manage templates</span>
                   </button>
                 </div>
                 {noteTemplates.length > 0 && (
-                  <div className="space-y-1.5 mb-2">
-                    {noteTemplates.some((t) => t.is_global === false) && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-semibold uppercase tracking-wide text-blue-700">
-                          My notes:
-                        </span>
-                        {noteTemplates
-                          .filter((t) => t.is_global === false)
-                          .map((tpl) => (
-                            <button
-                              key={tpl.id}
-                              type="button"
-                              onClick={() =>
-                                setNotes((prev) =>
-                                  prev.trim() ? `${prev.trim()} ${tpl.content}` : tpl.content
-                                )
-                              }
-                              title={tpl.content}
-                              className="px-2 py-0.5 text-[11px] font-medium bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded transition cursor-pointer"
-                            >
-                              + {tpl.title}
-                            </button>
-                          ))}
-                      </div>
-                    )}
-                    {noteTemplates.some((t) => t.is_global !== false) && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                          Default:
-                        </span>
-                        {noteTemplates
-                          .filter((t) => t.is_global !== false)
-                          .map((tpl) => (
-                            <button
-                              key={tpl.id}
-                              type="button"
-                              onClick={() =>
-                                setNotes((prev) =>
-                                  prev.trim() ? `${prev.trim()} ${tpl.content}` : tpl.content
-                                )
-                              }
-                              title={tpl.content}
-                              className="px-2 py-0.5 text-[11px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded transition cursor-pointer"
-                            >
-                              + {tpl.title}
-                            </button>
-                          ))}
-                      </div>
-                    )}
+                  <div className="flex flex-wrap items-center gap-1 mb-1.5">
+                    {noteTemplates
+                      .filter((t) => t.is_global === false)
+                      .map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() =>
+                            setNotes((prev) =>
+                              prev.trim() ? `${prev.trim()} ${tpl.content}` : tpl.content
+                            )
+                          }
+                          title={tpl.content}
+                          className="px-2 py-0.5 text-[10px] font-medium bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded transition cursor-pointer"
+                        >
+                          + {tpl.title}
+                        </button>
+                      ))}
+                    {noteTemplates
+                      .filter((t) => t.is_global !== false)
+                      .map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() =>
+                            setNotes((prev) =>
+                              prev.trim() ? `${prev.trim()} ${tpl.content}` : tpl.content
+                            )
+                          }
+                          title={tpl.content}
+                          className="px-2 py-0.5 text-[10px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded transition cursor-pointer"
+                        >
+                          + {tpl.title}
+                        </button>
+                      ))}
                   </div>
                 )}
                 <textarea
                   required
-                  rows={3}
-                  placeholder="Call summary and next steps..."
+                  rows={2}
+                  placeholder="Call summary and next steps... (Ctrl+Enter to save)"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 />
               </div>
             </div>
             </div>
 
-            <div className="shrink-0 px-5 py-3 bg-slate-50 flex items-center justify-between border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setStep("lookup")}
-                className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                Back to Search
-              </button>
-              <button
-                type="submit"
-                disabled={isSubmitting || !notes.trim()}
-                className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition flex items-center gap-1.5"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{isSubmitting ? "Saving..." : "Save Interaction"}</span>
-              </button>
+            <div className="shrink-0 px-4 py-2.5 bg-slate-50 flex items-center justify-between gap-2 border-t border-slate-200">
+              <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                <button
+                  type="button"
+                  onClick={() => setStep("lookup")}
+                  className="font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Back to Search
+                </button>
+                <span className="hidden sm:inline text-slate-400">
+                  Logged by {user?.full_name} • {formatDisplayDate(currentWorkDate)}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {hasNext && onSaveAndNext && (
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || !notes.trim()}
+                    onClick={() => {
+                      submitModeRef.current = "next";
+                    }}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>{isSubmitting && submitModeRef.current === "next" ? "Saving..." : "Save & Next"}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !notes.trim()}
+                  onClick={() => {
+                    submitModeRef.current = "close";
+                  }}
+                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-md text-xs font-medium shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{isSubmitting && submitModeRef.current === "close" ? "Saving..." : "Save Interaction"}</span>
+                </button>
+              </div>
             </div>
           </form>
         )}

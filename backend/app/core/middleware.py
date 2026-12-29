@@ -1,5 +1,4 @@
 import contextvars
-import time
 import uuid
 import logging
 from typing import Callable

@@ -68,7 +68,7 @@ DEFAULT_ROLES = [
             "patients:read", "patients:create", "patients:update",
             "interactions:read", "interactions:create",
             "followups:read", "followups:create",
-            "appointments:read",
+            "appointments:read", "appointments:manage",
             "production:read:own",
         ],
     ),

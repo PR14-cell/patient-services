@@ -2,7 +2,8 @@ from datetime import datetime, timedelta, timezone
 import hmac
 import ipaddress
 import logging
-from typing import Optional
+import time
+from typing import Optional, Tuple
 from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,30 @@ logger = logging.getLogger(__name__)
 SESSION_COOKIE_NAME = "hub_session"
 CSRF_COOKIE_NAME = "csrf_token"
 CSRF_HEADER_NAME = "x-csrf-token"
+
+_LAST_ACTIVITY_WRITE_INTERVAL = timedelta(seconds=30)
+_TIMEOUT_CACHE_TTL_SEC = 30.0
+_timeout_cache: Optional[Tuple[int, float]] = None
+
+
+def invalidate_inactivity_timeout_cache() -> None:
+    global _timeout_cache
+    _timeout_cache = None
+
+
+async def _get_configured_inactivity_minutes(db: AsyncSession) -> int:
+    global _timeout_cache
+    now_mono = time.monotonic()
+    if _timeout_cache is not None and (now_mono - _timeout_cache[1]) < _TIMEOUT_CACHE_TTL_SEC:
+        return _timeout_cache[0]
+    from app.models.organization import OrganizationSettings
+
+    val = (
+        await db.execute(select(OrganizationSettings.inactivity_timeout_minutes).limit(1))
+    ).scalar_one_or_none()
+    minutes = int(val) if val and 5 <= int(val) <= 120 else 15
+    _timeout_cache = (minutes, now_mono)
+    return minutes
 
 
 def ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
@@ -197,8 +222,9 @@ async def get_current_user(
             detail="Account is deactivated. Please contact management.",
         )
 
-    # 60-Minute Inactivity Workstation Lock
-    inactivity_threshold = timedelta(minutes=60)
+    # Admin-configured Inactivity Workstation Lock (synced with UI auto-lock timer)
+    inactivity_minutes = await _get_configured_inactivity_minutes(db)
+    inactivity_threshold = timedelta(minutes=inactivity_minutes)
     is_unlock_or_logout = request.url.path.endswith("/auth/unlock") or request.url.path.endswith("/auth/logout")
 
     if user_session.is_locked and not is_unlock_or_logout:
@@ -206,7 +232,7 @@ async def get_current_user(
         request.state.current_session = user_session
         raise HTTPException(
             status_code=status.HTTP_423_LOCKED,
-            detail="Workstation locked due to 60 minutes of inactivity. Enter password to unlock.",
+            detail="Workstation locked due to inactivity. Enter password to unlock.",
         )
 
     last_active = ensure_utc(user_session.last_activity_at) or now
@@ -219,10 +245,11 @@ async def get_current_user(
         request.state.current_session = user_session
         raise HTTPException(
             status_code=status.HTTP_423_LOCKED,
-            detail="Workstation locked after 60 minutes of inactivity. Enter password to unlock.",
+            detail=f"Workstation locked after {inactivity_minutes} minutes of inactivity. Enter password to unlock.",
         )
 
-    if not user_session.is_locked:
+    # Throttle last_activity_at DB writes to avoid write amplification on parallel GET requests
+    if not user_session.is_locked and (now - last_active) >= _LAST_ACTIVITY_WRITE_INTERVAL:
         user_session.last_activity_at = now
 
     # Enforce temporary-password change on the backend (not just frontend redirect)

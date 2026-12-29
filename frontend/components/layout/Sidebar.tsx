@@ -16,26 +16,39 @@ import {
   Building2,
   KeyRound,
   Keyboard,
+  SlidersHorizontal,
 } from "lucide-react";
 
 interface SidebarProps {
   onOpenInteractionModal: () => void;
   onOpenAccountModal?: () => void;
+  onOpenDefaults?: () => void;
   onOpenShortcuts?: () => void;
 }
 
-export function Sidebar({ onOpenInteractionModal, onOpenAccountModal, onOpenShortcuts }: SidebarProps) {
+export function Sidebar({
+  onOpenInteractionModal,
+  onOpenAccountModal,
+  onOpenDefaults,
+  onOpenShortcuts,
+}: SidebarProps) {
   const pathname = usePathname();
   const { user, hasRole } = useAuth();
   const { organizationName, organizationSubtitle, logoUrl } = useOrganization();
   const [overdueCount, setOverdueCount] = useState(0);
   const [dueTodayCount, setDueTodayCount] = useState(0);
+  const [awaitingCount, setAwaitingCount] = useState(0);
 
   const loadFollowUpBadge = useCallback(async () => {
     try {
-      const c = await apiClient.get<{ overdue_count?: number; due_today_count?: number }>("/follow-ups/counts");
+      const c = await apiClient.get<{
+        overdue_count?: number;
+        due_today_count?: number;
+        awaiting_outcome_count?: number;
+      }>("/follow-ups/counts");
       setOverdueCount(c?.overdue_count || 0);
       setDueTodayCount(c?.due_today_count || 0);
+      setAwaitingCount(c?.awaiting_outcome_count || 0);
     } catch {
       // Ignore silently in sidebar badge
     }
@@ -43,19 +56,28 @@ export function Sidebar({ onOpenInteractionModal, onOpenAccountModal, onOpenShor
 
   useEffect(() => {
     if (!user) return;
+    let lastFocusFetch = Date.now();
     loadFollowUpBadge();
     const refresh = () => loadFollowUpBadge();
+    const refreshOnFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusFetch < 15000) return;
+      lastFocusFetch = now;
+      loadFollowUpBadge();
+    };
     window.addEventListener("interaction_logged", refresh);
     window.addEventListener("follow_up_updated", refresh);
-    window.addEventListener("focus", refresh);
+    window.addEventListener("appointment_updated", refresh);
+    window.addEventListener("focus", refreshOnFocus);
     return () => {
       window.removeEventListener("interaction_logged", refresh);
       window.removeEventListener("follow_up_updated", refresh);
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("appointment_updated", refresh);
+      window.removeEventListener("focus", refreshOnFocus);
     };
   }, [user, loadFollowUpBadge]);
 
-  const urgentFollowUpCount = overdueCount + dueTodayCount;
+  const urgentFollowUpCount = overdueCount + dueTodayCount + awaitingCount;
 
   const isManagerOrAdmin =
     hasRole("admin") || hasRole("management") || hasRole("manager") || hasRole("supervisor");
@@ -173,22 +195,36 @@ export function Sidebar({ onOpenInteractionModal, onOpenAccountModal, onOpenShor
         })}
       </nav>
 
-      {/* Shortcuts Hint */}
-      {onOpenShortcuts && (
-        <div className="px-3 pb-2">
-          <button
-            type="button"
-            onClick={onOpenShortcuts}
-            className="w-full flex items-center justify-between px-2 py-1.5 rounded-md text-[11px] text-slate-400 hover:text-white hover:bg-slate-800/60 transition"
-          >
-            <span className="flex items-center gap-1.5">
-              <Keyboard className="w-3.5 h-3.5" />
-              <span>Shortcuts</span>
-            </span>
-            <kbd className="px-1 py-0.2 bg-slate-800 border border-slate-700 rounded text-[10px] font-mono">
-              ?
-            </kbd>
-          </button>
+      {/* Saved Defaults & Shortcuts */}
+      {(onOpenDefaults || onOpenShortcuts) && (
+        <div className="px-3 pb-2 space-y-0.5">
+          {onOpenDefaults && (
+            <button
+              type="button"
+              onClick={onOpenDefaults}
+              className="w-full flex items-center justify-between px-2 py-1.5 rounded-md text-[11px] text-slate-400 hover:text-white hover:bg-slate-800/60 transition cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>My Defaults</span>
+              </span>
+            </button>
+          )}
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              className="w-full flex items-center justify-between px-2 py-1.5 rounded-md text-[11px] text-slate-400 hover:text-white hover:bg-slate-800/60 transition cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5">
+                <Keyboard className="w-3.5 h-3.5" />
+                <span>Shortcuts</span>
+              </span>
+              <kbd className="px-1 py-0.2 bg-slate-800 border border-slate-700 rounded text-[10px] font-mono">
+                ?
+              </kbd>
+            </button>
+          )}
         </div>
       )}
 

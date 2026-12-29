@@ -104,7 +104,7 @@ def generate_interaction_history_excel(
         "Account Number",
         "Phone Number",
         "Email",
-        "Address",
+        "Insurance Name",
         "Work Date",
         "Work Time",
         "Employee Username",
@@ -129,11 +129,7 @@ def generate_interaction_history_excel(
         raw_phone = patient.phone_number if patient else ""
         phone_out = raw_phone if include_contact_pii else (f"***-{raw_phone[-4:]}" if len(raw_phone) >= 4 else "")
         email_out = (patient.email or "") if (include_contact_pii and patient) else ""
-        address_out = (
-            f"{patient.address or ''}, {patient.city or ''} {patient.state or ''}".strip(", ")
-            if (include_contact_pii and patient)
-            else ""
-        )
+        insurance_out = (patient.insurance_name or "") if patient else ""
 
         row = [
             sanitize_for_spreadsheet(patient.record_code if patient and patient.record_code else ""),
@@ -141,7 +137,7 @@ def generate_interaction_history_excel(
             sanitize_for_spreadsheet(account_out),
             sanitize_for_spreadsheet(phone_out),
             sanitize_for_spreadsheet(email_out),
-            sanitize_for_spreadsheet(address_out),
+            sanitize_for_spreadsheet(insurance_out),
             item.work_date.strftime("%m/%d/%Y") if item.work_date else "",
             work_time_str,
             sanitize_for_spreadsheet(emp.email if emp else "Unknown"),
@@ -178,6 +174,7 @@ def generate_daily_production_excel(
         "Record ID",
         "Patient Name",
         "Account Number",
+        "Insurance Name",
         "Credited Interaction ID",
         "Call Outcome",
         "Call Attempt",
@@ -198,6 +195,7 @@ def generate_daily_production_excel(
             sanitize_for_spreadsheet(patient.record_code if patient and patient.record_code else ""),
             sanitize_for_spreadsheet(patient.full_name if patient else "Unknown"),
             sanitize_for_spreadsheet(account_out),
+            sanitize_for_spreadsheet(patient.insurance_name or "" if patient else ""),
             str(item.interaction_id),
             interaction.call_outcome if interaction else "",
             interaction.attempt_number if interaction else "",

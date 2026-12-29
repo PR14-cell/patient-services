@@ -7,7 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_client_ip, get_current_active_user
+from app.api.deps import get_client_ip
 from app.core.security import (
     compute_blind_index,
     decrypt_field_versioned,
@@ -15,7 +15,8 @@ from app.core.security import (
     normalize_phone_number,
 )
 from app.db.session import get_db
-from app.models.follow_up import FollowUpTask
+from app.models.appointment import Appointment, AppointmentHistory
+from app.models.audit import AuditLog
 from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
 from app.models.practice import Practice
@@ -24,6 +25,7 @@ from app.permissions.rbac import require_permission
 from app.schemas.patient import (
     LastInteractionSummary,
     OpenFollowUpSummary,
+    PatientChartHistoryItem,
     PatientCreate,
     PatientLookupResult,
     PatientRead,
@@ -52,7 +54,10 @@ def _decrypt_account_number(p: Patient) -> Optional[str]:
         return None
 
 
-def _to_patient_read(p: Patient) -> PatientRead:
+def _to_patient_read(
+    p: Patient,
+    last_touch: Optional[tuple] = None,
+) -> PatientRead:
     masked = f"***-**-{p.account_number_last4}" if p.account_number_last4 else None
     practice_name = p.practice.name if getattr(p, "practice", None) else None
     return PatientRead(
@@ -63,15 +68,15 @@ def _to_patient_read(p: Patient) -> PatientRead:
         full_name=p.full_name,
         phone_number=p.phone_number,
         email=p.email,
-        address=p.address,
-        city=p.city,
-        state=p.state,
-        zip_code=p.zip_code,
+        insurance_name=p.insurance_name,
         account_number=_decrypt_account_number(p),
         account_number_masked=masked,
         is_active=p.is_active,
         created_at=p.created_at,
         updated_at=p.updated_at,
+        last_interaction_date=last_touch[0] if last_touch else None,
+        last_interaction_outcome=last_touch[1] if last_touch else None,
+        last_interaction_timestamp=last_touch[2] if last_touch else None,
     )
 
 
@@ -98,6 +103,7 @@ def _build_patient_search_conditions(term: str) -> list:
     conditions = [
         Patient.full_name.ilike(f"%{escaped}%", escape="\\"),
         Patient.record_code.ilike(f"%{escaped}%", escape="\\"),
+        Patient.insurance_name.ilike(f"%{escaped}%", escape="\\"),
     ]
     if norm_phone:
         conditions.append(Patient.phone_number_bindex == compute_blind_index(norm_phone))
@@ -136,7 +142,40 @@ async def list_patients(
 
     stmt = stmt.order_by(Patient.created_at.desc()).offset(offset).limit(limit)
     patients = (await db.execute(stmt)).scalars().all()
-    return [_to_patient_read(p) for p in patients]
+
+    last_touch_by_patient: dict[uuid.UUID, tuple] = {}
+    patient_ids = [p.id for p in patients]
+    if patient_ids:
+        rn_subq = (
+            select(
+                PatientInteraction.id.label("int_id"),
+                PatientInteraction.patient_id.label("patient_id"),
+                func.row_number()
+                .over(
+                    partition_by=PatientInteraction.patient_id,
+                    order_by=(PatientInteraction.interaction_timestamp.desc(), PatientInteraction.id.desc()),
+                )
+                .label("rn"),
+            )
+            .where(PatientInteraction.patient_id.in_(patient_ids))
+            .subquery()
+        )
+        rows = (
+            await db.execute(
+                select(
+                    PatientInteraction.patient_id,
+                    PatientInteraction.work_date,
+                    PatientInteraction.call_outcome,
+                    PatientInteraction.interaction_timestamp,
+                )
+                .join(rn_subq, PatientInteraction.id == rn_subq.c.int_id)
+                .where(rn_subq.c.rn == 1)
+            )
+        ).all()
+        for pid, wd, outcome, ts in rows:
+            last_touch_by_patient[pid] = (wd, outcome, ts)
+
+    return [_to_patient_read(p, last_touch_by_patient.get(p.id)) for p in patients]
 
 
 @router.get("/lookup", response_model=List[PatientLookupResult], summary="Step 1 Quick Patient Lookup")
@@ -243,7 +282,7 @@ async def quick_patient_lookup(
                 full_name=p.full_name,
                 phone_number=p.phone_number,
                 email=p.email,
-                address=p.address,
+                insurance_name=p.insurance_name,
                 account_number=_decrypt_account_number(p),
                 account_number_masked=masked,
                 open_follow_ups=open_tasks,
@@ -349,10 +388,7 @@ async def create_patient(
         phone_number_bindex=phone_bindex,
         phone_number_last4=phone_last4,
         email=patient_in.email,
-        address=patient_in.address,
-        city=patient_in.city,
-        state=patient_in.state,
-        zip_code=patient_in.zip_code,
+        insurance_name=patient_in.insurance_name.strip() if patient_in.insurance_name and patient_in.insurance_name.strip() else None,
         account_number_encrypted=enc_acc,
         account_number_bindex=bindex_acc,
         account_number_last4=last4_acc,
@@ -416,70 +452,320 @@ async def update_patient(
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
 
-    updated_fields = []
+    updated_fields: list[str] = []
+    old_values: dict = {}
+    new_values: dict = {"patient_code": patient.record_code}
+
     if patient_in.practice_id is not None and patient_in.practice_id != patient.practice_id:
         prac = (
             await db.execute(select(Practice).where(Practice.id == patient_in.practice_id, Practice.is_active.is_(True)))
         ).scalar_one_or_none()
         if not prac:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected practice not found or inactive.")
+        old_values["practice_name"] = patient.practice.name if patient.practice else str(patient.practice_id)
+        new_values["practice_name"] = prac.name
         patient.practice_id = prac.id
-        updated_fields.append("practice_id")
+        updated_fields.append("practice")
     if patient_in.full_name is not None and patient_in.full_name.strip():
-        patient.full_name = patient_in.full_name.strip()
-        updated_fields.append("full_name")
+        new_name = patient_in.full_name.strip()
+        if new_name != patient.full_name:
+            patient.full_name = new_name
+            updated_fields.append("full_name")
     if patient_in.phone_number is not None and patient_in.phone_number.strip():
         digits = re.sub(r"\D", "", patient_in.phone_number)
         if len(digits) < 10:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Phone number must contain at least 10 digits.")
         norm_phone, phone_bindex, phone_last4 = _phone_index_fields(patient_in.phone_number)
-        patient.phone_number = norm_phone
-        patient.phone_number_bindex = phone_bindex
-        patient.phone_number_last4 = phone_last4
-        updated_fields.append("phone_number")
+        if norm_phone != patient.phone_number:
+            patient.phone_number = norm_phone
+            patient.phone_number_bindex = phone_bindex
+            patient.phone_number_last4 = phone_last4
+            updated_fields.append("phone_number")
     if "email" in patient_in.model_fields_set:
-        patient.email = patient_in.email
-        updated_fields.append("email")
-    if "address" in patient_in.model_fields_set:
-        patient.address = patient_in.address.strip() if patient_in.address and patient_in.address.strip() else None
-        updated_fields.append("address")
-    if "city" in patient_in.model_fields_set:
-        patient.city = patient_in.city.strip() if patient_in.city and patient_in.city.strip() else None
-        updated_fields.append("city")
-    if "state" in patient_in.model_fields_set:
-        patient.state = patient_in.state.strip() if patient_in.state and patient_in.state.strip() else None
-        updated_fields.append("state")
-    if "zip_code" in patient_in.model_fields_set:
-        patient.zip_code = patient_in.zip_code.strip() if patient_in.zip_code and patient_in.zip_code.strip() else None
-        updated_fields.append("zip_code")
+        new_email = str(patient_in.email) if patient_in.email is not None else None
+        if new_email != patient.email:
+            patient.email = new_email
+            updated_fields.append("email")
+    if "insurance_name" in patient_in.model_fields_set:
+        new_ins = (
+            patient_in.insurance_name.strip()
+            if patient_in.insurance_name and patient_in.insurance_name.strip()
+            else None
+        )
+        if new_ins != patient.insurance_name:
+            old_values["insurance_name"] = patient.insurance_name or "None"
+            new_values["insurance_name"] = new_ins or "None"
+            patient.insurance_name = new_ins
+            updated_fields.append("insurance_name")
     if patient_in.account_number is not None:
         raw_acc = patient_in.account_number.strip()
-        if raw_acc:
-            patient.account_number_encrypted = encrypt_field_versioned(raw_acc)
-            patient.account_number_bindex = compute_blind_index(raw_acc)
-            patient.account_number_last4 = raw_acc[-4:] if len(raw_acc) >= 4 else raw_acc
-        else:
-            patient.account_number_encrypted = None
-            patient.account_number_bindex = None
-            patient.account_number_last4 = None
-        updated_fields.append("account_number")
-    if patient_in.is_active is not None:
+        current_acc = _decrypt_account_number(patient) or ""
+        if raw_acc != current_acc:
+            if raw_acc:
+                patient.account_number_encrypted = encrypt_field_versioned(raw_acc)
+                patient.account_number_bindex = compute_blind_index(raw_acc)
+                patient.account_number_last4 = raw_acc[-4:] if len(raw_acc) >= 4 else raw_acc
+            else:
+                patient.account_number_encrypted = None
+                patient.account_number_bindex = None
+                patient.account_number_last4 = None
+            updated_fields.append("account_number")
+    if patient_in.is_active is not None and patient_in.is_active != patient.is_active:
+        old_values["is_active"] = patient.is_active
+        new_values["is_active"] = patient_in.is_active
         patient.is_active = patient_in.is_active
         updated_fields.append("is_active")
 
-    await record_audit_event(
-        db=db,
-        action="PATIENT_UPDATED",
-        entity_type="Patient",
-        entity_id=str(patient.id),
-        user_id=current_user.id,
-        ip_address=get_client_ip(request),
-        request_id=getattr(request.state, "request_id", None),
-        new_values={"patient_code": patient.record_code, "updated_fields": updated_fields},
-    )
+    if updated_fields:
+        new_values["updated_fields"] = updated_fields
+        await record_audit_event(
+            db=db,
+            action="PATIENT_UPDATED",
+            entity_type="Patient",
+            entity_id=str(patient.id),
+            user_id=current_user.id,
+            ip_address=get_client_ip(request),
+            request_id=getattr(request.state, "request_id", None),
+            old_values=old_values or None,
+            new_values=new_values,
+        )
     await db.commit()
     reloaded = (await db.execute(select(Patient).options(selectinload(Patient.practice)).where(Patient.id == id))).scalar_one()
     return _to_patient_read(reloaded)
+
+
+@router.get("/{id}/history", response_model=List[PatientChartHistoryItem], summary="Get Unified Patient Chart Change History")
+async def get_patient_chart_history(
+    id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("patients:read")),
+):
+    """Returns chronological patient chart edits (from AuditLog) and appointment lifecycle events."""
+    pat_exists = (await db.execute(select(Patient.id).where(Patient.id == id))).scalar_one_or_none()
+    if not pat_exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+
+    items: List[PatientChartHistoryItem] = []
+
+    # 1. Patient chart audit entries (PATIENT_CREATED, PATIENT_UPDATED)
+    audit_rows = (
+        await db.execute(
+            select(AuditLog, User.full_name)
+            .outerjoin(User, AuditLog.user_id == User.id)
+            .where(
+                AuditLog.entity_type == "Patient",
+                AuditLog.entity_id == str(id),
+                AuditLog.action.in_(("PATIENT_CREATED", "PATIENT_UPDATED")),
+            )
+            .order_by(AuditLog.created_at.desc())
+        )
+    ).all()
+
+    field_labels = {
+        "full_name": "Full Name",
+        "phone_number": "Phone Number",
+        "account_number": "Account #",
+        "email": "Email",
+        "insurance_name": "Insurance Name",
+        "practice": "Facility",
+        "practice_id": "Facility",
+        "is_active": "Active Status",
+    }
+
+    for log, actor_name in audit_rows:
+        if log.action == "PATIENT_CREATED":
+            items.append(
+                PatientChartHistoryItem(
+                    id=f"audit-{log.id}",
+                    category="chart",
+                    event_type="PATIENT_CREATED",
+                    summary="Patient chart created",
+                    details=None,
+                    changed_by_name=actor_name or "System",
+                    timestamp=log.created_at,
+                )
+            )
+        else:
+            new_vals = log.new_values if isinstance(log.new_values, dict) else {}
+            old_vals = log.old_values if isinstance(log.old_values, dict) else {}
+            fields = new_vals.get("updated_fields") or []
+            readable_fields = [field_labels.get(str(f), str(f).replace("_", " ").title()) for f in fields]
+            summary = (
+                f"Updated {', '.join(readable_fields)}"
+                if readable_fields
+                else "Patient chart updated"
+            )
+            detail_parts = []
+            if "insurance_name" in old_vals or "insurance_name" in new_vals:
+                detail_parts.append(
+                    f"Insurance: {old_vals.get('insurance_name', 'None')} -> {new_vals.get('insurance_name', 'None')}"
+                )
+            if "practice_name" in old_vals or "practice_name" in new_vals:
+                detail_parts.append(
+                    f"Facility: {old_vals.get('practice_name', '—')} -> {new_vals.get('practice_name', '—')}"
+                )
+            if "is_active" in old_vals or "is_active" in new_vals:
+                detail_parts.append(
+                    f"Active: {old_vals.get('is_active')} -> {new_vals.get('is_active')}"
+                )
+            items.append(
+                PatientChartHistoryItem(
+                    id=f"audit-{log.id}",
+                    category="chart",
+                    event_type="PATIENT_UPDATED",
+                    summary=summary,
+                    details=" • ".join(detail_parts) if detail_parts else None,
+                    changed_by_name=actor_name or "System",
+                    timestamp=log.created_at,
+                )
+            )
+
+    # 2. Appointment lifecycle history entries for this patient
+    appt_ids = (
+        await db.execute(select(Appointment.id).where(Appointment.patient_id == id))
+    ).scalars().all()
+    if appt_ids:
+        appt_hist_rows = (
+            await db.execute(
+                select(AppointmentHistory)
+                .options(selectinload(AppointmentHistory.changed_by))
+                .where(AppointmentHistory.appointment_id.in_(appt_ids))
+                .order_by(AppointmentHistory.changed_at.desc())
+            )
+        ).scalars().all()
+        for h in appt_hist_rows:
+            evt_label = h.event_type.replace("_", " ").title()
+            if h.event_type == "RESCHEDULED" and h.old_appointment_date and h.new_appointment_date:
+                summary = (
+                    f"Appointment rescheduled ({h.old_appointment_date.strftime('%m/%d/%Y')} -> "
+                    f"{h.new_appointment_date.strftime('%m/%d/%Y')})"
+                )
+            elif h.previous_status:
+                summary = f"Appointment {evt_label}: {h.previous_status} -> {h.new_status}"
+            else:
+                summary = f"Appointment {evt_label}: {h.new_status}"
+            items.append(
+                PatientChartHistoryItem(
+                    id=f"appt-{h.id}",
+                    category="appointment",
+                    event_type=h.event_type,
+                    summary=summary,
+                    details=h.reason,
+                    changed_by_name=h.changed_by.full_name if h.changed_by else "System",
+                    timestamp=h.changed_at,
+                    appointment_id=h.appointment_id,
+                )
+            )
+
+    def _ts_key(item: PatientChartHistoryItem) -> datetime:
+        ts = item.timestamp
+        return ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+
+    items.sort(key=_ts_key, reverse=True)
+    return items
+
+
+@router.post("/import/csv/preview", summary="Preview CSV Import Rows & Detect Duplicates")
+async def preview_import_patients_csv(
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("patients:create")),
+):
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No rows provided.")
+    if len(rows) > 500:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Maximum 500 rows per import.")
+
+    candidate_acc = {
+        compute_blind_index(str(r.get("account_number") or "").strip())
+        for r in rows
+        if isinstance(r, dict) and str(r.get("account_number") or "").strip()
+    }
+    candidate_phone = set()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        raw = str(r.get("phone_number") or "").strip()
+        if len(re.sub(r"\D", "", raw)) >= 10:
+            _, pb, _ = _phone_index_fields(raw)
+            if pb:
+                candidate_phone.add(pb)
+
+    existing_acc: set[str] = set()
+    if candidate_acc:
+        acc_rows = (
+            await db.execute(
+                select(Patient.account_number_bindex).where(
+                    Patient.account_number_bindex.in_(list(candidate_acc))
+                )
+            )
+        ).scalars().all()
+        existing_acc = {b for b in acc_rows if b}
+
+    existing_phone: set[str] = set()
+    if candidate_phone:
+        ph_rows = (
+            await db.execute(
+                select(Patient.phone_number_bindex).where(
+                    Patient.phone_number_bindex.in_(list(candidate_phone))
+                )
+            )
+        ).scalars().all()
+        existing_phone = {b for b in ph_rows if b}
+
+    seen_acc: set[str] = set()
+    seen_phone: set[str] = set()
+    new_count = 0
+    duplicate_count = 0
+    invalid_count = 0
+    row_statuses: list[dict] = []
+
+    for idx, row in enumerate(rows, start=1):
+        full_name = str(row.get("full_name") or "").strip() if isinstance(row, dict) else ""
+        phone_raw = str(row.get("phone_number") or "").strip() if isinstance(row, dict) else ""
+        acc_raw = str(row.get("account_number") or "").strip() if isinstance(row, dict) else ""
+        digits = re.sub(r"\D", "", phone_raw)
+        if not full_name:
+            invalid_count += 1
+            row_statuses.append({"row": idx, "status": "invalid", "reason": "Missing full_name"})
+            continue
+        if len(digits) < 10:
+            invalid_count += 1
+            row_statuses.append({"row": idx, "status": "invalid", "reason": "Invalid phone_number"})
+            continue
+
+        _, pb, _ = _phone_index_fields(phone_raw)
+        ab = compute_blind_index(acc_raw) if acc_raw else None
+
+        reason = None
+        if ab and ab in existing_acc:
+            reason = f"Existing account # ({acc_raw})"
+        elif ab and ab in seen_acc:
+            reason = f"Duplicate account # in CSV ({acc_raw})"
+        elif pb and pb in existing_phone:
+            reason = "Existing phone number"
+        elif pb and pb in seen_phone:
+            reason = "Duplicate phone number in CSV"
+
+        if reason:
+            duplicate_count += 1
+            row_statuses.append({"row": idx, "status": "duplicate", "reason": reason})
+        else:
+            new_count += 1
+            if ab:
+                seen_acc.add(ab)
+            if pb:
+                seen_phone.add(pb)
+            row_statuses.append({"row": idx, "status": "new", "reason": None})
+
+    return {
+        "total_rows": len(rows),
+        "new_count": new_count,
+        "duplicate_count": duplicate_count,
+        "invalid_count": invalid_count,
+        "row_statuses": row_statuses,
+    }
 
 
 @router.post("/import/csv", summary="Bulk Import Patients from Parsed CSV Rows")
@@ -490,6 +776,7 @@ async def import_patients_csv(
     current_user: User = Depends(require_permission("patients:create")),
 ):
     rows = payload.get("rows")
+    skip_duplicates = bool(payload.get("skip_duplicates", True))
     if not isinstance(rows, list) or not rows:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No rows provided for import.")
     if len(rows) > 500:
@@ -501,12 +788,20 @@ async def import_patients_csv(
     practice_by_code = {p.practice_code.upper(): p.id for p in practices}
     default_practice_id = practices[0].id
 
-    # Prefetch all existing account_number_bindex matches in one query (avoids per-row N+1 SELECTs)
+    # Prefetch all existing account_number_bindex & phone_number_bindex matches in one query each
     candidate_bindexes = {
         compute_blind_index(str(r.get("account_number") or "").strip())
         for r in rows
         if isinstance(r, dict) and str(r.get("account_number") or "").strip()
     }
+    candidate_phones = set()
+    for r in rows:
+        if isinstance(r, dict):
+            raw = str(r.get("phone_number") or "").strip()
+            if len(re.sub(r"\D", "", raw)) >= 10:
+                _, pb, _ = _phone_index_fields(raw)
+                if pb:
+                    candidate_phones.add(pb)
     existing_bindexes: set[str] = set()
     if candidate_bindexes:
         existing_rows = (
@@ -517,10 +812,22 @@ async def import_patients_csv(
             )
         ).scalars().all()
         existing_bindexes = {b for b in existing_rows if b}
+    existing_phone_bindexes: set[str] = set()
+    if skip_duplicates and candidate_phones:
+        ph_rows = (
+            await db.execute(
+                select(Patient.phone_number_bindex).where(
+                    Patient.phone_number_bindex.in_(list(candidate_phones))
+                )
+            )
+        ).scalars().all()
+        existing_phone_bindexes = {b for b in ph_rows if b}
 
     created_count = 0
+    skipped_duplicates = 0
     errors = []
     seen_bindexes = set()
+    seen_phone_bindexes = set()
     next_code_num = await allocate_next_record_code_number(db)
 
     for idx, row in enumerate(rows, start=1):
@@ -540,12 +847,22 @@ async def import_patients_csv(
 
         if bindex:
             if bindex in seen_bindexes:
+                skipped_duplicates += 1
                 errors.append({"row": idx, "error": f"Duplicate account_number in CSV ({acc_raw})"})
                 continue
             if bindex in existing_bindexes:
+                skipped_duplicates += 1
                 errors.append({"row": idx, "error": f"Duplicate account_number ({acc_raw})"})
                 continue
+        if skip_duplicates and phone_bindex:
+            if phone_bindex in seen_phone_bindexes or phone_bindex in existing_phone_bindexes:
+                skipped_duplicates += 1
+                errors.append({"row": idx, "error": f"Duplicate phone_number skipped ({phone_raw})"})
+                continue
+        if bindex:
             seen_bindexes.add(bindex)
+        if phone_bindex:
+            seen_phone_bindexes.add(phone_bindex)
 
         pcode = str(row.get("practice_code") or "").strip().upper()
         pid = practice_by_code.get(pcode, default_practice_id) if pcode else default_practice_id
@@ -559,7 +876,7 @@ async def import_patients_csv(
                 phone_number_bindex=phone_bindex,
                 phone_number_last4=phone_last4,
                 email=(str(row.get("email") or "").strip() or None),
-                address=(str(row.get("address") or "").strip() or None),
+                insurance_name=(str(row.get("insurance_name") or "").strip() or None),
                 account_number_encrypted=encrypt_field_versioned(acc_raw) if acc_raw else None,
                 account_number_bindex=bindex,
                 account_number_last4=(acc_raw[-4:] if len(acc_raw) >= 4 else acc_raw) if acc_raw else None,
@@ -580,4 +897,9 @@ async def import_patients_csv(
         new_values={"created_count": created_count, "error_count": len(errors)},
     )
     await db.commit()
-    return {"created_count": created_count, "error_count": len(errors), "errors": errors}
+    return {
+        "created_count": created_count,
+        "skipped_duplicates": skipped_duplicates,
+        "error_count": len(errors),
+        "errors": errors,
+    }

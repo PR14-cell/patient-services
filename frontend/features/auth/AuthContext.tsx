@@ -59,7 +59,6 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 60 minutes inactivity lock
 const LOCKED_USER_HINT_KEY = "hub_locked_user_hint";
 const PUBLIC_PATHS = new Set(["/login", "/setup", "/reset-password", "/verify-email"]);
 
@@ -197,33 +196,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [router]);
 
-  // Inactivity tracking
-  useEffect(() => {
-    if (!user || isLocked) return;
-
-    const recordActivity = () => {
-      lastActivityRef.current = Date.now();
-    };
-
-    const events = ["mousedown", "keydown", "scroll", "touchstart"];
-    events.forEach((ev) => window.addEventListener(ev, recordActivity));
-
-    const interval = setInterval(async () => {
-      if (Date.now() - lastActivityRef.current > INACTIVITY_TIMEOUT_MS) {
-        setIsLocked(true);
-        try {
-          await apiClient.post("/auth/lock");
-        } catch {
-          // ignore
-        }
-      }
-    }, 30000); // Check every 30s
-
-    return () => {
-      events.forEach((ev) => window.removeEventListener(ev, recordActivity));
-      clearInterval(interval);
-    };
-  }, [user, isLocked]);
+  // Inactivity lock timer is managed in AppShell so it reads configurable organization timeout & displays a 60s countdown warning.
 
   const _verifySessionCookie = async () => {
     try {

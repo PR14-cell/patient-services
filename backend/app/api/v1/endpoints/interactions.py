@@ -1,18 +1,26 @@
-from datetime import date, datetime
+from datetime import date
+import math
 from typing import List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_client_ip, get_current_active_user
+from app.api.deps import get_client_ip
+from app.api.v1.endpoints.patients import _build_patient_search_conditions, _decrypt_account_number
 from app.db.session import get_db
+from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
 from app.models.user import User
 from app.permissions.rbac import get_user_permissions, require_permission
-from app.schemas.interaction import InteractionCreate, InteractionRead
+from app.schemas.interaction import (
+    InteractionCreate,
+    InteractionRead,
+    OutcomeDrilldownResponse,
+    OutcomeInteractionRow,
+)
 from app.services.audit_service import record_audit_event
 from app.services.interaction_service import get_current_work_date, process_patient_interaction
 
@@ -49,6 +57,7 @@ def _to_interaction_read(i: PatientInteraction) -> InteractionRead:
         credit_reason=i.credit_reason,
         credited_interaction_id=i.credited_interaction_id,
         originating_follow_up_id=i.originating_follow_up_id,
+        appointment_id=i.appointment_id,
     )
 
 
@@ -88,6 +97,167 @@ async def record_interaction(
     ).scalar_one()
 
     return _to_interaction_read(reloaded)
+
+
+_OUTCOME_ALIASES = {
+    "booked": "appointment booked",
+    "appointment booked": "appointment booked",
+    "cancelled": "cancellation",
+    "cancellation": "cancellation",
+    "callback": "call back",
+    "call back": "call back",
+    "voicemail": "voicemail",
+    "confirmed": "confirmed",
+    "rescheduled": "rescheduled",
+    "others": "others",
+}
+
+
+@router.get("/by-outcome", response_model=OutcomeDrilldownResponse, summary="List Interactions by Outcome or Direction")
+async def get_interactions_by_outcome(
+    outcome: Optional[str] = Query(None, description="Outcome name or alias (e.g. Confirmed, Booked, Voicemail)"),
+    call_direction: Optional[str] = Query(None, pattern="^(Incoming|Outgoing)$"),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    practice_id: Optional[uuid.UUID] = Query(None),
+    employee_id: Optional[uuid.UUID] = Query(None),
+    team_id: Optional[uuid.UUID] = Query(None),
+    q: Optional[str] = Query(None, description="Search by patient name, record ID, phone, account #, or insurance"),
+    sort: str = Query("desc", pattern="^(asc|desc)$"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("interactions:read")),
+):
+    perms = get_user_permissions(current_user)
+    can_view_all = "production:read:team" in perms or "production:read:all" in perms
+
+    if employee_id and employee_id != current_user.id and not can_view_all:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions to view another employee's interactions.",
+        )
+
+    range_start = start_date or get_current_work_date()
+    range_end = end_date or range_start
+    if range_start > range_end:
+        range_start, range_end = range_end, range_start
+
+    filters = [PatientInteraction.work_date.between(range_start, range_end)]
+    if not can_view_all:
+        filters.append(PatientInteraction.employee_id == current_user.id)
+    elif employee_id:
+        filters.append(PatientInteraction.employee_id == employee_id)
+
+    if practice_id:
+        filters.append(PatientInteraction.practice_id == practice_id)
+    if call_direction:
+        filters.append(PatientInteraction.call_direction == call_direction)
+    if outcome and outcome.strip():
+        norm_outcome = _OUTCOME_ALIASES.get(outcome.strip().lower(), outcome.strip().lower())
+        filters.append(func.lower(PatientInteraction.call_outcome) == norm_outcome)
+
+    join_user = bool(team_id and can_view_all)
+    join_patient = bool(q and q.strip())
+
+    count_stmt = select(func.count(PatientInteraction.id)).select_from(PatientInteraction)
+    data_stmt = (
+        select(PatientInteraction)
+        .options(
+            selectinload(PatientInteraction.patient),
+            selectinload(PatientInteraction.practice),
+            selectinload(PatientInteraction.employee),
+            selectinload(PatientInteraction.appointment),
+        )
+    )
+
+    if join_user:
+        count_stmt = count_stmt.join(User, PatientInteraction.employee_id == User.id)
+        data_stmt = data_stmt.join(User, PatientInteraction.employee_id == User.id)
+        filters.append(User.team_id == team_id)
+
+    if join_patient:
+        pat_conds = or_(*_build_patient_search_conditions(q.strip()))
+        count_stmt = count_stmt.join(Patient, PatientInteraction.patient_id == Patient.id)
+        data_stmt = data_stmt.join(Patient, PatientInteraction.patient_id == Patient.id)
+        filters.append(pat_conds)
+
+    count_stmt = count_stmt.where(*filters)
+    total = int((await db.execute(count_stmt)).scalar() or 0)
+
+    order_cols = (
+        (PatientInteraction.work_date.asc(), PatientInteraction.interaction_timestamp.asc(), PatientInteraction.id.asc())
+        if sort == "asc"
+        else (PatientInteraction.work_date.desc(), PatientInteraction.interaction_timestamp.desc(), PatientInteraction.id.desc())
+    )
+    offset = (page - 1) * page_size
+    interactions = (
+        await db.execute(data_stmt.where(*filters).order_by(*order_cols).offset(offset).limit(page_size))
+    ).scalars().all()
+
+    # Load latest linked FollowUpTask status for non-appointment interactions in one query
+    follow_up_status_by_int: dict[uuid.UUID, str] = {}
+    int_ids_without_appt = [i.id for i in interactions if not i.appointment]
+    if int_ids_without_appt:
+        fu_rows = (
+            await db.execute(
+                select(FollowUpTask.source_interaction_id, FollowUpTask.status)
+                .where(FollowUpTask.source_interaction_id.in_(int_ids_without_appt))
+                .order_by(FollowUpTask.created_at.asc(), FollowUpTask.id.asc())
+            )
+        ).all()
+        for src_id, fu_status in fu_rows:
+            follow_up_status_by_int[src_id] = fu_status
+
+    items: List[OutcomeInteractionRow] = []
+    for i in interactions:
+        p = i.patient
+        appt = i.appointment
+        if appt:
+            current_status = "Pending Confirmation" if appt.appointment_status == "Booked" else appt.appointment_status
+        elif i.id in follow_up_status_by_int:
+            current_status = f"Follow-up: {follow_up_status_by_int[i.id]}"
+        else:
+            current_status = i.call_outcome
+
+        items.append(
+            OutcomeInteractionRow(
+                interaction_id=i.id,
+                patient_id=i.patient_id,
+                patient_record_code=p.record_code if p else None,
+                patient_name=p.full_name if p else "Unknown",
+                phone_number=p.phone_number if p else "",
+                account_number=_decrypt_account_number(p) if p else None,
+                account_number_masked=f"***-**-{p.account_number_last4}" if p and p.account_number_last4 else None,
+                practice_id=i.practice_id,
+                practice_name=i.practice.name if i.practice else None,
+                insurance_name=p.insurance_name if p else None,
+                work_date=i.work_date,
+                interaction_timestamp=i.interaction_timestamp,
+                call_direction=i.call_direction,
+                call_source=i.call_source,
+                attempt_number=i.attempt_number,
+                call_outcome=i.call_outcome,
+                employee_id=i.employee_id,
+                employee_name=i.employee.full_name if i.employee else "Unknown",
+                notes=i.notes,
+                current_status=current_status,
+                appointment_id=appt.id if appt else None,
+                appointment_date=appt.appointment_date if appt else i.appointment_date,
+                appointment_time=appt.appointment_time if appt else i.appointment_time,
+                is_production_credited=i.is_production_credited,
+                credit_value=i.credit_value,
+            )
+        )
+
+    total_pages = max(math.ceil(total / page_size), 1) if total > 0 else 1
+    return OutcomeDrilldownResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
+    )
 
 
 @router.get("/patient/{id}", response_model=List[InteractionRead], summary="Get Patient Interaction History")
@@ -134,8 +304,12 @@ async def _fetch_employee_interactions(
     target_emp: uuid.UUID,
     start_date: date,
     end_date: Optional[date] = None,
+    limit: int = 500,
 ) -> List[InteractionRead]:
+    range_start = start_date
     range_end = end_date or start_date
+    if range_start > range_end:
+        range_start, range_end = range_end, range_start
     stmt = (
         select(PatientInteraction)
         .options(
@@ -144,9 +318,10 @@ async def _fetch_employee_interactions(
         )
         .where(
             PatientInteraction.employee_id == target_emp,
-            PatientInteraction.work_date.between(start_date, range_end),
+            PatientInteraction.work_date.between(range_start, range_end),
         )
-        .order_by(PatientInteraction.interaction_timestamp.desc())
+        .order_by(PatientInteraction.interaction_timestamp.desc(), PatientInteraction.id.desc())
+        .limit(limit)
     )
     interactions = (await db.execute(stmt)).scalars().all()
     return [_to_interaction_read(i) for i in interactions]

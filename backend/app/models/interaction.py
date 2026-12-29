@@ -89,8 +89,15 @@ class PatientInteraction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("follow_up_tasks.id", ondelete="SET NULL"),
         nullable=True,
     )
+    appointment_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("appointments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships (loaded explicitly via selectinload where needed to avoid over-fetching)
     patient: Mapped["Patient"] = relationship("Patient", back_populates="interactions")
     employee: Mapped["User"] = relationship("User", foreign_keys=[employee_id])
     practice: Mapped["Practice"] = relationship("Practice")
+    appointment: Mapped[Optional["Appointment"]] = relationship("Appointment", foreign_keys=[appointment_id])

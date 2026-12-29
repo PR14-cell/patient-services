@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 interface ShortcutOptions {
   isAdmin: boolean;
   onOpenInteractionModal: () => void;
+  onOpenSpotlight: () => void;
   onToggleCheatSheet: () => void;
   onEscape: () => void;
 }
@@ -29,6 +30,7 @@ function isEditableElement(el: EventTarget | null): boolean {
 export function useKeyboardShortcuts({
   isAdmin,
   onOpenInteractionModal,
+  onOpenSpotlight,
   onToggleCheatSheet,
   onEscape,
 }: ShortcutOptions) {
@@ -107,14 +109,8 @@ export function useKeyboardShortcuts({
       }
 
       if (event.key === "/") {
-        const searchInput = document.querySelector<HTMLInputElement>(
-          'input[data-global-search="true"], input[placeholder*="Search" i]'
-        );
-        if (searchInput) {
-          event.preventDefault();
-          searchInput.focus();
-          searchInput.select();
-        }
+        event.preventDefault();
+        onOpenSpotlight();
       }
     };
 
@@ -123,5 +119,5 @@ export function useKeyboardShortcuts({
       window.removeEventListener("keydown", handleKeyDown);
       clearG();
     };
-  }, [router, isAdmin, onOpenInteractionModal, onToggleCheatSheet, onEscape]);
+  }, [router, isAdmin, onOpenInteractionModal, onOpenSpotlight, onToggleCheatSheet, onEscape]);
 }

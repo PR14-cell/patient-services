@@ -1,20 +1,20 @@
-from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_client_ip, get_current_active_user
+from app.api.deps import get_client_ip
 from app.core.security import decrypt_field
 from app.db.session import get_db
+from app.models.appointment import Appointment
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
 from app.models.user import User
 from app.permissions.rbac import get_user_permissions, require_permission
-from app.schemas.follow_up import FollowUpCountsResponse, FollowUpQueueResponse, FollowUpTaskCreate, FollowUpTaskRead
+from app.schemas.follow_up import FollowUpCountsResponse, FollowUpQueueResponse, FollowUpTaskRead
 from app.services.audit_service import record_audit_event
 from app.services.interaction_service import get_current_work_date
 
@@ -48,6 +48,8 @@ def _to_task_read(
         patient_account_number=full_account,
         patient_account_masked=masked,
         practice_id=t.practice_id,
+        practice_name=p.practice.name if p and getattr(p, "practice", None) else None,
+        insurance_name=p.insurance_name if p else None,
         assigned_user_id=t.assigned_user_id,
         assigned_user_name=assigned_name,
         source_interaction_id=t.source_interaction_id,
@@ -74,7 +76,7 @@ async def get_follow_up_counts(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("followups:read")),
 ):
-    """Returns overdue / due-today / upcoming counts in one SQL aggregation without loading PHI."""
+    """Returns overdue / due-today / upcoming / appointment lifecycle counts in SQL without loading PHI."""
     today = get_current_work_date()
     perms = get_user_permissions(current_user)
     can_view_all = "production:read:team" in perms or "production:read:all" in perms or "followups:manage" in perms
@@ -86,17 +88,78 @@ async def get_follow_up_counts(
         func.count(FollowUpTask.id).label("total_count"),
     ).where(FollowUpTask.status == "Pending")
 
+    appt_stmt = select(
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (Appointment.appointment_date >= today)
+                        & (Appointment.next_follow_up_date.is_not(None))
+                        & (Appointment.next_follow_up_date < today),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            0,
+        ).label("appt_overdue"),
+        func.coalesce(
+            func.sum(case((Appointment.appointment_date == today, 1), else_=0)), 0
+        ).label("appt_due_today"),
+        func.coalesce(
+            func.sum(case((Appointment.appointment_date > today, 1), else_=0)), 0
+        ).label("appt_upcoming"),
+        func.coalesce(
+            func.sum(case((Appointment.appointment_date < today, 1), else_=0)), 0
+        ).label("appt_awaiting"),
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (Appointment.appointment_date >= today)
+                        & (Appointment.appointment_status.in_(("Pending Confirmation", "Booked"))),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            0,
+        ).label("appt_pending"),
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (Appointment.appointment_date >= today)
+                        & (Appointment.appointment_status == "Confirmed"),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            0,
+        ).label("appt_confirmed"),
+        func.count(Appointment.id).label("appt_total"),
+    ).where(Appointment.appointment_status.in_(("Pending Confirmation", "Confirmed", "Booked")))
+
     if not (scope in ("team", "all") and can_view_all):
         stmt = stmt.where(FollowUpTask.assigned_user_id == current_user.id)
+        appt_stmt = appt_stmt.where(
+            func.coalesce(Appointment.assigned_user_id, Appointment.created_by_id) == current_user.id
+        )
     if practice_id:
         stmt = stmt.where(FollowUpTask.practice_id == practice_id)
+        appt_stmt = appt_stmt.where(Appointment.practice_id == practice_id)
 
     row = (await db.execute(stmt)).one()
+    arow = (await db.execute(appt_stmt)).one()
     return FollowUpCountsResponse(
-        overdue_count=int(row.overdue_count or 0),
-        due_today_count=int(row.due_today_count or 0),
-        upcoming_count=int(row.upcoming_count or 0),
-        total_count=int(row.total_count or 0),
+        overdue_count=int(row.overdue_count or 0) + int(arow.appt_overdue or 0),
+        due_today_count=int(row.due_today_count or 0) + int(arow.appt_due_today or 0),
+        upcoming_count=int(row.upcoming_count or 0) + int(arow.appt_upcoming or 0),
+        awaiting_outcome_count=int(arow.appt_awaiting or 0),
+        pending_confirmation_count=int(arow.appt_pending or 0),
+        confirmed_count=int(arow.appt_confirmed or 0),
+        total_count=int(row.total_count or 0) + int(arow.appt_total or 0),
     )
 
 
@@ -121,7 +184,7 @@ async def get_follow_up_queue(
     stmt = (
         select(FollowUpTask)
         .options(
-            selectinload(FollowUpTask.patient),
+            selectinload(FollowUpTask.patient).selectinload(Patient.practice),
             selectinload(FollowUpTask.assigned_user),
         )
         .where(FollowUpTask.status == "Pending")
@@ -152,7 +215,7 @@ async def get_follow_up_queue(
                 func.row_number()
                 .over(
                     partition_by=PatientInteraction.patient_id,
-                    order_by=PatientInteraction.interaction_timestamp.desc(),
+                    order_by=(PatientInteraction.interaction_timestamp.desc(), PatientInteraction.id.desc()),
                 )
                 .label("rn"),
             )

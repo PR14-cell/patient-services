@@ -11,6 +11,7 @@ from app.services.audit_service import record_audit_event
 router = APIRouter(prefix="/call-sources", tags=["User Call Sources"])
 
 DEFAULT_CALL_SOURCES: List[str] = [
+    "Phone",
     "Queue",
     "Outreach",
     "Callback List",

@@ -75,6 +75,7 @@ async def test_excel_exports(client: AsyncClient, test_admin: User, test_employe
     headers_prod = [cell for cell in ws_prod.iter_rows(min_row=1, max_row=1, values_only=True)][0]
     assert "Record ID" in headers_prod
     assert "Notes" in headers_prod
+    assert "Insurance Name" in headers_prod
     assert "Call Attempt" in headers_prod
     data_rows_prod = [row for row in ws_prod.iter_rows(min_row=2, values_only=True)]
     # Exactly 1 qualifying patient-day credit for this patient
@@ -82,9 +83,9 @@ async def test_excel_exports(client: AsyncClient, test_admin: User, test_employe
     assert len(matching_prod) == 1
     assert matching_prod[0][2] and matching_prod[0][2].startswith("PT-")
     assert matching_prod[0][4] == "ACC-EXP-01"
-    assert matching_prod[0][7] == 1  # Attempt #1
-    assert matching_prod[0][8] == 1.0  # Credit value = 1.00
-    assert matching_prod[0][9] == "First touchpoint"
+    assert matching_prod[0][8] == 1  # Attempt #1 (shifted after Insurance Name)
+    assert matching_prod[0][9] == 1.0  # Credit value = 1.00
+    assert matching_prod[0][10] == "First touchpoint"
 
     # Attempt filter works on interactions export (attempt #2 excludes attempt #1)
     res_att2 = await client.get("/api/v1/reports/export/interactions/csv?attempt_number=2")

@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
-from app.models.appointment import Appointment
+from app.models.appointment import Appointment, AppointmentHistory
 from app.models.follow_up import FollowUpTask
 from app.models.interaction import PatientInteraction
 from app.models.patient import Patient
@@ -55,6 +55,15 @@ async def process_patient_interaction(
     work_date = get_current_work_date()
     now_utc = datetime.now(timezone.utc)
 
+    if interaction_in.appointment_id:
+        linked_appt = (
+            await db.execute(select(Appointment).where(Appointment.id == interaction_in.appointment_id))
+        ).scalar_one_or_none()
+        if not linked_appt:
+            raise ValueError("Linked appointment not found.")
+        if linked_appt.patient_id != patient.id:
+            raise ValueError("Appointment does not belong to the selected patient.")
+
     # 2. Determine Follow-up Sequence
     sequence_id = uuid.uuid4()
     originating_task = None
@@ -91,7 +100,10 @@ async def process_patient_interaction(
             )
             last_interaction = (await db.execute(last_int_query)).scalar_one_or_none()
             resolving_outcomes = {"appointment booked", "confirmed", "cancellation"}
-            if last_interaction and last_interaction.call_outcome.strip().lower() not in resolving_outcomes:
+            if last_interaction and (
+                last_interaction.work_date == work_date
+                or last_interaction.call_outcome.strip().lower() not in resolving_outcomes
+            ):
                 sequence_id = last_interaction.sequence_id
 
     # 3. Calculate Sequential Attempt Number (Backend Enforced)
@@ -102,8 +114,11 @@ async def process_patient_interaction(
             select(func.coalesce(func.max(PatientInteraction.attempt_number), 0))
             .where(
                 PatientInteraction.patient_id == patient.id,
-                PatientInteraction.sequence_id == sequence_id,
                 PatientInteraction.call_direction == "Outgoing",
+                (
+                    (PatientInteraction.sequence_id == sequence_id)
+                    | (PatientInteraction.work_date == work_date)
+                ),
             )
         )
         max_attempt = (await db.execute(attempt_query)).scalar() or 0
@@ -128,7 +143,18 @@ async def process_patient_interaction(
         is_credited = False
         credit_val = Decimal("0.00")
         credited_int_id = existing_ledger.interaction_id
-        credit_reason = f"Same-day duplicate patient interaction (already credited on interaction {existing_ledger.interaction_id})"
+        credited_time_label = ""
+        if existing_ledger.created_at is not None:
+            try:
+                tz = ZoneInfo(settings.REPORTING_TIMEZONE)
+                ts = existing_ledger.created_at
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
+                local_ts = ts.astimezone(tz)
+                credited_time_label = f" at {local_ts.strftime('%I:%M %p').lstrip('0')}"
+            except Exception:
+                credited_time_label = ""
+        credit_reason = f"Same-day duplicate patient interaction (credited earlier today{credited_time_label})"
 
     # 5. Create PatientInteraction Record
     interaction = PatientInteraction(
@@ -155,6 +181,7 @@ async def process_patient_interaction(
         credit_reason=credit_reason,
         credited_interaction_id=credited_int_id,
         originating_follow_up_id=interaction_in.originating_follow_up_id,
+        appointment_id=interaction_in.appointment_id,
     )
     db.add(interaction)
     await db.flush()
@@ -195,7 +222,7 @@ async def process_patient_interaction(
             await db.flush()
 
     # 7. Complete Originating Follow-up if applicable
-    if originating_task and originating_task.status == "Pending":
+    if originating_task and originating_task.status == "Pending" and interaction_in.complete_follow_up:
         originating_task.status = "Completed"
         originating_task.completed_at = now_utc
         originating_task.completed_by_id = current_user.id
@@ -257,22 +284,144 @@ async def process_patient_interaction(
         db.add(general_task)
         await db.flush()
 
-    # 9. Create Appointment if booked or rescheduled
+    # 9. Create Appointment & Follow-up Lifecycle History if booked or rescheduled (prevent duplicates)
     if outcome_lower in ("appointment booked", "rescheduled") and interaction_in.appointment_date:
-        appt_status = "Rescheduled" if outcome_lower == "rescheduled" else "Booked"
-        appointment = Appointment(
-            patient_id=patient.id,
-            practice_id=practice_id,
-            booked_by_interaction_id=interaction.id,
-            created_by_id=current_user.id,
-            appointment_date=interaction_in.appointment_date,
-            appointment_time=interaction_in.appointment_time,
-            appointment_status=appt_status,
-            notes=interaction_in.notes,
-            created_at=now_utc,
-        )
-        db.add(appointment)
-        await db.flush()
+        clean_appt_time = (interaction_in.appointment_time or "").strip() or None
+        if outcome_lower == "appointment booked":
+            dup_stmt = select(Appointment).where(
+                Appointment.patient_id == patient.id,
+                Appointment.practice_id == practice_id,
+                Appointment.appointment_date == interaction_in.appointment_date,
+                Appointment.appointment_status.in_(("Pending Confirmation", "Confirmed", "Booked")),
+            )
+            if clean_appt_time is not None:
+                dup_stmt = dup_stmt.where(Appointment.appointment_time == clean_appt_time)
+            else:
+                dup_stmt = dup_stmt.where(Appointment.appointment_time.is_(None))
+            existing_appt = (await db.execute(dup_stmt.limit(1))).scalar_one_or_none()
+            if existing_appt:
+                interaction.appointment_id = existing_appt.id
+                await db.flush()
+            else:
+                appointment = Appointment(
+                    patient_id=patient.id,
+                    practice_id=practice_id,
+                    booked_by_interaction_id=interaction.id,
+                    created_by_id=current_user.id,
+                    assigned_user_id=current_user.id,
+                    booking_date=work_date,
+                    appointment_date=interaction_in.appointment_date,
+                    appointment_time=clean_appt_time,
+                    appointment_status="Pending Confirmation",
+                    next_follow_up_date=interaction_in.appointment_date,
+                    notes=interaction_in.notes,
+                    created_at=now_utc,
+                )
+                db.add(appointment)
+                await db.flush()
+                interaction.appointment_id = appointment.id
+                db.add(
+                    AppointmentHistory(
+                        appointment_id=appointment.id,
+                        event_type="BOOKED",
+                        previous_status=None,
+                        new_status="Pending Confirmation",
+                        new_appointment_date=appointment.appointment_date,
+                        new_appointment_time=appointment.appointment_time,
+                        reason=interaction_in.notes,
+                        changed_by_id=current_user.id,
+                        changed_at=now_utc,
+                    )
+                )
+                await db.flush()
+        else:
+            # Rescheduled: preserve prior appointment record if one is active
+            prev_appt = None
+            if interaction_in.appointment_id:
+                prev_appt = (
+                    await db.execute(
+                        select(Appointment)
+                        .where(
+                            Appointment.id == interaction_in.appointment_id,
+                            Appointment.patient_id == patient.id,
+                            Appointment.appointment_status.in_(("Pending Confirmation", "Confirmed", "Booked")),
+                        )
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+            if prev_appt is None:
+                prev_appt = (
+                    await db.execute(
+                        select(Appointment)
+                        .where(
+                            Appointment.patient_id == patient.id,
+                            Appointment.appointment_status.in_(("Pending Confirmation", "Confirmed", "Booked")),
+                        )
+                        .order_by(Appointment.created_at.desc())
+                        .limit(1)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+
+            new_appt = Appointment(
+                patient_id=patient.id,
+                practice_id=practice_id,
+                booked_by_interaction_id=prev_appt.booked_by_interaction_id if prev_appt else interaction.id,
+                created_by_id=current_user.id,
+                assigned_user_id=(prev_appt.assigned_user_id if prev_appt and prev_appt.assigned_user_id else current_user.id),
+                booking_date=(prev_appt.booking_date if prev_appt and prev_appt.booking_date else work_date),
+                appointment_date=interaction_in.appointment_date,
+                appointment_time=clean_appt_time,
+                appointment_status="Pending Confirmation",
+                next_follow_up_date=interaction_in.appointment_date,
+                rescheduled_from_id=prev_appt.id if prev_appt else None,
+                notes=interaction_in.notes,
+                created_at=now_utc,
+            )
+            db.add(new_appt)
+            await db.flush()
+            interaction.appointment_id = new_appt.id
+
+            old_status: Optional[str] = None
+            if prev_appt:
+                old_status = "Pending Confirmation" if prev_appt.appointment_status == "Booked" else prev_appt.appointment_status
+                prev_appt.appointment_status = "Rescheduled"
+                prev_appt.next_follow_up_date = None
+                prev_appt.outcome_recorded_at = now_utc
+                prev_appt.outcome_recorded_by_id = current_user.id
+                db.add(
+                    AppointmentHistory(
+                        appointment_id=prev_appt.id,
+                        new_appointment_id=new_appt.id,
+                        event_type="RESCHEDULED",
+                        previous_status=old_status,
+                        new_status="Rescheduled",
+                        old_appointment_date=prev_appt.appointment_date,
+                        old_appointment_time=prev_appt.appointment_time,
+                        new_appointment_date=new_appt.appointment_date,
+                        new_appointment_time=new_appt.appointment_time,
+                        reason=interaction_in.notes,
+                        changed_by_id=current_user.id,
+                        changed_at=now_utc,
+                    )
+                )
+
+            db.add(
+                AppointmentHistory(
+                    appointment_id=new_appt.id,
+                    event_type="BOOKED",
+                    previous_status=old_status,
+                    new_status="Pending Confirmation",
+                    old_appointment_date=prev_appt.appointment_date if prev_appt else None,
+                    old_appointment_time=prev_appt.appointment_time if prev_appt else None,
+                    new_appointment_date=new_appt.appointment_date,
+                    new_appointment_time=new_appt.appointment_time,
+                    reason=interaction_in.notes,
+                    changed_by_id=current_user.id,
+                    changed_at=now_utc,
+                )
+            )
+            await db.flush()
 
     # 10. Audit Event (no raw PHI values such as name, phone, or notes)
     await record_audit_event(

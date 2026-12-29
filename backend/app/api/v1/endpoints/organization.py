@@ -1,10 +1,8 @@
-from datetime import datetime, timezone
-from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_client_ip, get_current_user
+from app.api.deps import get_client_ip, invalidate_inactivity_timeout_cache
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.organization import Organization, OrganizationSettings
@@ -37,12 +35,14 @@ async def get_organization(
     phone = None
     email = None
     org_id = None
+    inactivity_timeout = 15
 
     if org_settings:
         name = org_settings.organization_name or name
         subtitle = org_settings.organization_subtitle or subtitle
         logo = org_settings.logo_url
         org_id = org_settings.id
+        inactivity_timeout = getattr(org_settings, "inactivity_timeout_minutes", None) or 15
     elif org:
         name = org.name or name
         subtitle = getattr(org, "subtitle", None) or subtitle
@@ -62,6 +62,7 @@ async def get_organization(
         email=None,
         reporting_timezone=settings.REPORTING_TIMEZONE,
         current_work_date=get_current_work_date(),
+        inactivity_timeout_minutes=inactivity_timeout,
     )
 
 
@@ -92,6 +93,7 @@ async def update_organization_branding(
             organization_name=update_in.organization_name or (org.name if org else "Patient Services Hub"),
             organization_subtitle=update_in.organization_subtitle or "",
             logo_url=update_in.logo_url,
+            inactivity_timeout_minutes=update_in.inactivity_timeout_minutes or 15,
         )
         db.add(org_settings)
     else:
@@ -102,6 +104,8 @@ async def update_organization_branding(
         if update_in.logo_url is not None:
             # Allow clearing logo if empty string or None
             org_settings.logo_url = update_in.logo_url if update_in.logo_url.strip() else None
+        if update_in.inactivity_timeout_minutes is not None:
+            org_settings.inactivity_timeout_minutes = update_in.inactivity_timeout_minutes
 
     # Keep Organization table in sync
     if org:
@@ -124,6 +128,7 @@ async def update_organization_branding(
         new_values={
             "new_name": org_settings.organization_name,
             "has_logo": bool(org_settings.logo_url),
+            "inactivity_timeout_minutes": getattr(org_settings, "inactivity_timeout_minutes", 15),
         },
         ip_address=ip,
         request_id=req_id,
@@ -131,6 +136,7 @@ async def update_organization_branding(
 
     await db.commit()
     await db.refresh(org_settings)
+    invalidate_inactivity_timeout_cache()
 
     return OrganizationRead(
         id=org_settings.id,
@@ -141,4 +147,5 @@ async def update_organization_branding(
         email=org.email if org else None,
         reporting_timezone=settings.REPORTING_TIMEZONE,
         current_work_date=get_current_work_date(),
+        inactivity_timeout_minutes=getattr(org_settings, "inactivity_timeout_minutes", 15) or 15,
     )

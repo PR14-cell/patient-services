@@ -116,15 +116,25 @@ export async function apiClient<T>(
   } catch (fetchErr: any) {
     const method = (options.method || "GET").toUpperCase();
     const isIdempotent = method === "GET" || method === "HEAD" || method === "OPTIONS";
-    if (isIdempotent && typeof window !== "undefined" && (url.startsWith("http://") || url.startsWith("https://"))) {
+    if (isIdempotent && typeof window !== "undefined") {
       try {
-        const parsed = new URL(url);
-        const relativeUrl = parsed.pathname + parsed.search;
-        response = await fetch(relativeUrl, {
-          ...options,
-          headers,
-          credentials: "include",
-        });
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+          const parsed = new URL(url);
+          const relativeUrl = parsed.pathname + parsed.search;
+          response = await fetch(relativeUrl, {
+            ...options,
+            headers,
+            credentials: "include",
+          });
+        } else {
+          // Single quick retry for transient network hiccups on idempotent GETs
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          response = await fetch(url, {
+            ...options,
+            headers,
+            credentials: "include",
+          });
+        }
       } catch {
         throw fetchErr;
       }
